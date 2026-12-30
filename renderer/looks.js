@@ -16,12 +16,38 @@
 
   // Squash / stretch / hop / tilt for each pose.
   function motion(p) {
-    const { state, time } = p;
+    const { state, t, time } = p;
     const m = { sx: 1, sy: 1, dy: 0, rot: 0 };
     switch (state) {
       case 'idle': {
         m.sy = 1 + 0.025 * Math.sin(time * 2.4);
         m.sx = 1 - (m.sy - 1) * 0.8;
+        break;
+      }
+      case 'walk': {
+        const s = Math.abs(Math.sin(t * 9));
+        m.dy = -s * 10;
+        m.sy = 0.95 + 0.08 * s;
+        m.sx = 1.04 - 0.06 * s;
+        m.rot = 0.05 * Math.sin(t * 9);
+        break;
+      }
+      case 'drag': { m.sy = 1.12; m.sx = 0.9; break; } // the swing is done by the engine
+      case 'fall': { m.sy = 1.1; m.sx = 0.92; break; }
+      case 'land': {
+        const w = Math.exp(-7 * t) * Math.cos(20 * t);
+        m.sy = 1 - 0.3 * w; m.sx = 1 + 0.25 * w;
+        break;
+      }
+      case 'happy': {
+        const k = Math.min(t / 0.55, 1);
+        if (k < 1) {
+          m.dy = -55 * Math.sin(Math.PI * k);
+          m.sy = 1.08; m.sx = 0.94;
+        } else {
+          const w = Math.exp(-10 * (t - 0.55)) * Math.cos(25 * (t - 0.55));
+          m.sy = 1 - 0.2 * w; m.sx = 1 + 0.15 * w;
+        }
         break;
       }
       default: break;
@@ -53,6 +79,9 @@
 
     function eyeMode(p) {
       switch (p.state) {
+        case 'happy': return 'happy';
+        case 'drag': return 'squint';
+        case 'fall': return 'wide';
         default: return p.blink ? 'blink' : 'open';
       }
     }

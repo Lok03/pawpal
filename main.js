@@ -1,6 +1,7 @@
 // Desk Pet: main process.
 // One transparent, always-on-top window covers the primary screen. Mouse clicks
-// pass straight through it.
+// pass through it everywhere except on the pet itself (the page decides that
+// pixel by pixel and tells us via 'pet:capture').
 const {
   app, BrowserWindow, screen, ipcMain,
 } = require('electron');
@@ -56,6 +57,8 @@ function createWindow() {
     hasShadow: false,
     skipTaskbar: true,
     alwaysOnTop: true,
+    acceptFirstMouse: true, // the first click on the pet counts
+    ...(process.platform === 'darwin' ? { type: 'panel' } : {}), // clicking it doesn't steal focus
     show: false,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -83,6 +86,10 @@ function createWindow() {
 
 /* ---------- messages from the page ---------- */
 ipcMain.handle('pet:get-info', () => petInfo());
+ipcMain.on('pet:capture', (_e, capture) => {
+  if (win) win.setIgnoreMouseEvents(!capture, { forward: true });
+});
+
 /* ---------- app ---------- */
 if (!app.requestSingleInstanceLock()) {
   app.quit();
