@@ -167,13 +167,51 @@
 
       for (const h of list) {
         h.t += dt; h.hopCool -= dt;
+        if(h.snack>0)h.snack-=dt;
+        if(h.towerBase && family.mode!=='tower'){
+          h.towerBase=null;h.on=null;
+          if(['mount','stacked'].includes(h.state)) hopToward(h,h.x+(h.slot%2?90:-90));
+        }
         if (family.mode !== 'hug') h.hugged = false;
+        if (family.mode==='football' && h.slot===0 && h.state==='idle' && h.t>0.12) {
+          const kicker=list.find(o=>o!==h && o.state==='idle' && Math.abs(o.x-h.x)<52*s());
+          if(kicker){
+            hopToward(h,h.x,1.35);
+            h.vx=(h.x>kicker.x?1:-1)*Math.min(580,450*s());
+            world.floatText('✦',h.x,h.y-32*s());
+          }
+        }
         if (h.autoRide && (family.mode !== 'ride' || h.state !== 'ride')) {
           h.autoRide = false;
           if (h.state === 'ride') { h.on = null; hopToward(h,h.x+80); }
         }
         switch (h.state) {
           case 'air': physics(h, dt); break;
+          case 'mount': {
+            const b=byId(h.towerBase);
+            if(!b || !['idle','stacked'].includes(b.state)){h.towerBase=null;hopToward(h,h.x);break;}
+            const q=Math.min(1,h.t/0.45);
+            h.x=h.launchX+(b.x-h.launchX)*q;
+            h.y=h.launchY+(b.y-halfHeight(b)*2-h.launchY)*q-40*s()*4*q*(1-q);
+            if(q>=1){h.on={kind:'helper',id:b.id};setState(h,'stacked');}
+            break;
+          }
+          case 'slide': {
+            const q=Math.min(1,h.t/1.65), dir=h.slot%2?1:-1;
+            if(family.mode!=='slide'){hopToward(h,h.x);break;}
+            const top=p.y-world.petH()*0.96;
+            if(q<0.4){
+              const u=q/0.4;
+              h.x=h.launchX+(p.x+dir*world.halfW()*0.25-h.launchX)*u;
+              h.y=h.launchY+(top-h.launchY)*u-30*s()*4*u*(1-u);
+            }else{
+              const u=(q-0.4)/0.6;
+              h.x=p.x+dir*world.halfW()*(0.25+u*1.12);
+              h.y=top+(world.screen().floor-top)*u*u;
+            }
+            if(q>=1)hopToward(h,h.x+dir*65,0.6);
+            break;
+          }
           case 'ride': {
             const q=Math.min(1,h.t/0.48);
             h.x=h.launchX+(p.x-p.facing*world.halfW()*0.62-h.launchX)*q;
@@ -207,7 +245,7 @@
             }
             break;
           }
-          case 'nap': if (family.mode || h.t > 4 || Math.hypot(world.mouse.x - h.x, world.mouse.y - h.y) < 60) setState(h, 'idle'); break;
+          case 'nap': if ((family.mode && family.mode!=='pile') || h.t > 4 || Math.hypot(world.mouse.x - h.x, world.mouse.y - h.y) < 60) setState(h, 'idle'); break;
           case 'sleep': if (petAwake) setState(h, 'idle'); break;
           case 'stacked': {
             const b = baseOf(h);
@@ -320,6 +358,10 @@
         ctx.scale(1 / Math.sqrt(sy), sy);
         if (look.frame) {
           drawMini(ctx, h, 2 * ry, time);
+          if(h.snack>0) Props.float(ctx,h.snackIcon,0,-ry*0.48,14*s(),1);
+          if(world.pet.state==='sleep' && h.slot===0 && h.state==='air'){
+            ctx.fillStyle='#8eb8b7';ctx.fillRect(-r,-ry*2-5*s(),2*r,6*s());
+          }
           if (h.state==='idle' && world.home() && !family.mode && !world.quiet()) {
             const spot=h.slot%6;
             if (Math.abs(h.x-world.home().spots[spot])<22*s()) {
@@ -394,6 +436,11 @@
     function grab(h) {
       // anything stacked on it comes along
       h.on = null; h.carry = null;
+      if(!world.quiet()){
+        for(const o of list)if(o!==h && o.state==='idle' && Math.abs(o.x-h.x)>44*s() && Math.abs(o.x-h.x)<120*s()){
+          hopToward(o,h.x,1.15);world.floatText('!',o.x,o.y-halfHeight(o)*2);
+        }
+      }
       grabbed = h; h.spin = false; setState(h, 'drag'); world.sound('lift');
     }
     function dragTo(h, x, y) { h.x = x; h.y = y + halfHeight(h); }

@@ -24,3 +24,8 @@ button.icon:hover { color: var(--ink); background: var(--accent-soft); }
 .err { color: #C0392B; font-size: 12px; min-height: 16px; margin-top: 4px; }
 .empty { color: var(--soft); padding: 12px 0; text-align: center; }
 .val { min-width: 38px; text-align: right; color: var(--soft); font-variant-numeric: tabular-nums; }
+#sketch { width:100%;touch-action:none;cursor:crosshair; }
+#drop.active { background:var(--accent-soft); }
+#files .grow, #clips .grow { overflow:hidden;white-space:nowrap;text-overflow:ellipsis; }
+#ink { width:32px; padding:0; border:0; }
+progress { accent-color:#ce775b; }

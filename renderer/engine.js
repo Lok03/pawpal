@@ -20,7 +20,7 @@
   const AWAY_SECONDS = 180;      // you're "away" after 3 minutes without mouse/keyboard
   const DOUBLE_CLICK_MS = 260;
   const JUMP_CHANCE = { off: 0, rarely: 0.05, sometimes: 0.15, often: 0.35 };
-  const BUSY = ['drag', 'fall', 'jump', 'peek', 'edgewalk', 'fly', 'curl', 'uncurl', 'morph'];
+  const BUSY = ['drag', 'fall', 'jump', 'peek', 'edgewalk', 'fly', 'curl', 'uncurl', 'morph', 'climb', 'prepare'];
 
   const canvas = document.getElementById('stage');
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
@@ -76,7 +76,7 @@
   function bond() {
     if (time < nextBond || settings.quiet) return;
     nextBond = time + 4;
-    desk.bond?.();
+    lastTouch=time; settings.bond=(settings.bond||0)+1; desk.bond?.();
     world.floatText('♥',pet.x,pet.y-petH());
   }
   function group(mode) {
@@ -95,12 +95,27 @@
     } else if (['sleep','eat'].includes(action)) runAction(action);
     else group(action);
   }
+  const advanceRig=PetRig.create();
+  let avoidUntil=0, lastTouch=0, lastThrow=-100, lastCoffee=0, work=0, shake=0, tumble=0, plane=null;
+  let nextExplore=600, correctionUntil=0, nextAffection=180;
+  function flyNote(text) {
+    const receiver=helpers.list().find(h=>h.state==='idle' && h.trait==='Naughty') || helpers.list().find(h=>h.state==='idle');
+    plane={x:pet.x,y:pet.y-petH()*0.58,t:0,tx:receiver?.x ?? pet.x+pet.facing*180,ty:receiver?.y ?? pet.y,receiver,text};
+  }
+  function celebration() {
+    group('dance');
+    for(let i=0;i<16;i++) floats.push({text:i%2?'✦':'♥',x:pet.x+(Math.random()-0.5)*180,y:pet.y-40-Math.random()*60,vy:-40-Math.random()*85,life:1.6,size:10+Math.random()*8,color:i%2?'#ffb335':'#ef6682'});
+  }
   const typing = { last: -Infinity, side: 0, taps: [-Infinity, -Infinity], keys: [12, 17] };
   function tap() {
     if (settings.quiet || settings.typeAlong === 'off' || !look || pet.meal || pet.ball) return;
+    if (pet.state==='stretch') setState('idle');
     if (pet.state === 'walk' && onGround() && !pet.lap) setState('idle');
     if (!['idle', 'type'].includes(pet.state)) return;
     if (time - typing.last > 0.065) Sound.play('key');
+    const delta=time-typing.last;
+    work=delta>60?0:work+Math.min(2,delta);
+    if (work>1200 && time-lastCoffee>1200) { lastCoffee=time; work=0; flyNote('☕'); say('Coffee break?'); }
     typing.last = time;
     const i = typing.side ^= 1;
     typing.taps[i] = time;
@@ -266,7 +281,27 @@
       case 'ball': curlUp(); break;
       case 'unball': uncurl(); break;
       case 'tilt': if (canAct()) setState('tilt'); break;
-      case 'eat': startMeal(); break;
+      case 'eat': startMeal(arg); break;
+      case 'clean': case 'fish':
+        if (canAct()) { pet.lap=null; setState(name); }
+        break;
+      case 'plane': flyNote('♥'); break;
+      case 'pocket': say('Pocket · '+arg+' files'); break;
+      case 'reunion': if(!settings.quiet){say('I missed you! ♥');celebration();}break;
+      case 'power': if(!settings.quiet){say(arg); if(canAct())setState('tilt');}break;
+      case 'celebrate': if(!settings.quiet) celebration(); break;
+      case 'correct': if(!settings.quiet){ correctionUntil=time+1.2; say('Undo… redo?',1.2); } break;
+      case 'climb': {
+        if(!canAct()) break;
+        const w=findJumpTarget();
+        if(!w){say('No window within reach');break;}
+        pet.climb={...w,fromX:pet.x,fromY:pet.y};
+        pet.perch=null;pet.lap=null;setState('climb');break;
+      }
+      case 'windowPeek':
+        if(pet.perch && canAct())setState('windowPeek');
+        else say('Put me on a window first');
+        break;
       case 'sing': if (canAct()) { setState('sing'); Sound.play('sing'); } break;
       case 'fly': startFly(); break;
       case 'hand': if (hand) endHand(); else startHand(); break;
@@ -423,6 +458,9 @@
     return best;
   }
   function launch(tx, ty) {
+    if(pet.state!=='prepare' && !pet.ball){
+      pet.launchGoal={tx,ty};setState('prepare');return;
+    }
     const dx = tx - pet.x; const dy = ty - pet.y;
     const T = 0.5 + Math.min(Math.abs(dx), 500) / 1100 + Math.max(0, -dy) / 2000;
     pet.vx = dx / T;
@@ -523,19 +561,20 @@
     pet.fly = { x0: pet.x, y0: pet.y };
     setState('fly');
   }
-  function startMeal() {
+  function startMeal(kind) {
     if (pet.meal) return;
     if (pet.state === 'sleep' || pet.state === 'yawn') wake();
     if (pet.ball) uncurl();
-    if (pet.perch) { jumpDown(); setTimeout(startMeal, 1500); return; }
-    if (BUSY.includes(pet.state) || pet.state === 'drag') { setTimeout(startMeal, 1200); return; }
+    if (pet.perch) { jumpDown(); setTimeout(()=>startMeal(kind), 1500); return; }
+    if (BUSY.includes(pet.state) || pet.state === 'drag') { setTimeout(()=>startMeal(kind), 1200); return; }
     const side = pet.x > (info.screen.left + info.screen.right) / 2 ? -1 : 1;
     const x = pet.x + side * (halfW() * 0.9 + 18 * scale);
     pet.lap = null;
     setState('idle');
-    const meal = { x, offset: (x-pet.x)/scale, y: groundY(), full: true, phase: 'coming', t: 0, bites: 0 };
+    const favourite=info.pet.name==='girl'?'cake':'carrot';
+    const meal = { ...Kitchen.prepare(kind,favourite), x, offset: (x-pet.x)/scale, y: groundY(), full: true, phase: 'coming', t: 0, bites: 0 };
     pet.meal = meal;
-    say('Dinner time!', 1.5);
+    say(meal.favourite ? meal.name+'! My favourite ♥' : meal.name+' time!',1.5);
     const arrive = (h) => {
       if (pet.meal !== meal || meal.phase !== 'coming') return;
       meal.phase = 'eating'; meal.t = 0;
@@ -558,13 +597,19 @@
     if (m.phase === 'eating') {
       if (['drag', 'fall', 'jump'].includes(pet.state)) { pet.meal = null; return; } // picked up mid-meal
       if (pet.state !== 'eat') setState('eat');
-      if (m.bites < 5 && m.t >= 0.94 + m.bites * 1.0) {
+      if (m.bites < m.count && m.t >= 0.4 + (0.54 + m.bites)*m.speed) {
         m.bites++;
+        if(m.kind==='cookie' && m.bites===2) flyNote('🍪');
+        if(m.bites===3 && helpers.list().some(h=>h.trait==='Naughty' && h.state==='idle')) flyNote(m.icon);
         Sound.play('eat');
         const y = pet.y - petH() * 0.45;
         for (const side of [-1, 1]) floats.push({ text: '•', x: pet.x + side * 9 * scale, y, vy: -24, life: 0.38, size: 8 });
       }
-      if (m.t > 6) { m.full = false; m.phase = 'done'; m.t = 0; setState('happy'); bond(); say('So full~ ♥'); }
+      if (m.t > m.duration) {
+        m.full=false; m.phase='done'; m.t=0; setState('happy'); bond();
+        if(m.favourite) celebration();
+        say(m.favourite?'Again, please! ♥':'So full~');
+      }
     } else if (m.phase === 'done' && m.t > 1.2) {
       const h = helpers.list().filter(o => o.state === 'idle' && !o.carry).sort((a,b) => Math.abs(a.x - m.x) - Math.abs(b.x - m.x))[0];
       if (h) helpers.takeAway(h);
@@ -625,7 +670,7 @@
         if (pet.meal) break;
         const wantType = !settings.quiet && (settings.typeAlong === 'always'
           || (settings.typeAlong === 'active' && time - typing.last < 1.65));
-        if (!pet.ball && onGround() && wantType !== (pet.state === 'type')) { setState(wantType ? 'type' : 'idle'); break; }
+        if (!pet.ball && onGround() && wantType !== (pet.state === 'type')) { setState(wantType ? 'type' : (!settings.quiet && look.hasHands && pet.t>3 ? 'stretch':'idle')); break; }
         if (pet.state === 'type' || hand || settings.quiet || Radial.isOpen()) break;
         // look back at the mouse when it goes behind
         const dx = mouse.x - pet.x;
@@ -633,7 +678,19 @@
           lookBack += dt;
           if (lookBack > 0.7) { lookBack = 0; setState('turn'); break; }
         } else lookBack = 0;
+        if (time<avoidUntil && !settings.stayPut && Math.abs(mouse.x-pet.x)<140) {
+          const [lo,hi]=bounds();pet.targetX=Math.max(lo,Math.min(hi,pet.x+(mouse.x>pet.x?-115:115)));setState('walk');break;
+        }
+        if (settings.explore && !settings.stayPut && !pet.perch && time>nextExplore && !home) {
+          nextExplore=time+600;desk.explore?.();break;
+        }
         if (home || dancing()) break;
+        if (!helpers.family.mode && settings.bond>=10 && time>=nextAffection && time-lastTouch<90) {
+          nextAffection=time+240; say('♥');helpers.family.start('hug');
+        }
+        if (time-lastTouch>360 && userIdle<60 && !settings.stayPut && settings.activity>0) {
+          lastTouch=time; flyNote('♥');setState('tilt');break;
+        }
         if (pet.t > nextIdleThink) {
           nextIdleThink = (3 + Math.random() * 7) / Math.max(0.3, activity());
           pet.t = 0;
@@ -650,6 +707,25 @@
         }
         break;
       }
+      case 'prepare': if (pet.t>=0.15) launch(pet.launchGoal.tx,pet.launchGoal.ty); break;
+      case 'climb': {
+        const a=pet.climb, w=perchById(a.id);
+        if(!w){pet.vx=pet.vy=0;setState('fall');break;}
+        const u=Math.min(1,pet.t/1.55);
+        const seg=w.segs.find(([l,r])=>a.x>=l && a.x<=r) || w.segs[0];
+        if(!seg){pet.vx=pet.vy=0;setState('fall');break;}
+        const x=Math.min(seg[1],Math.max(seg[0],a.x));
+        pet.x=a.fromX+(x-a.fromX)*Math.min(1,u*3);
+        pet.y=a.fromY+(w.y-a.fromY)*(u-Math.sin(12*Math.PI*u)/(12*Math.PI));
+        if(u>=1){sitOn(w);setState('land');}
+        break;
+      }
+      case 'windowPeek': if(!pet.perch || pet.t>3.5)setState('idle');break;
+      case 'stretch': if(pet.t>=1.25)setState('idle');break;
+      case 'clean': case 'fish':
+        if(pet.t>4)setState('idle');
+        else if(pet.state==='clean' && Math.floor(pet.t*6)!==Math.floor((pet.t-dt)*6)) world.floatText('✦',pet.x+pet.facing*40*scale,pet.y-55*scale);
+        break;
       case 'walk': {
         const dir = Math.sign(pet.targetX - pet.x);
         pet.facing = dir || pet.facing;
@@ -966,6 +1042,12 @@
     const vx = still ? 0 : Math.max(-2500, Math.min(2500, (b.x - a.x) / dt));
     const vy = still ? 0 : Math.max(-2500, Math.min(2500, (b.y - a.y) / dt));
     if (p.target) { helpers.release(p.target, vx, vy); return; }
+    if (Math.hypot(vx,vy)>1000 || shake>2.6) {
+      if (time-lastThrow<12) {avoidUntil=time+9; say('A little gentler?');}
+      lastThrow=time;
+      if(shake>2.6)tumble=0.52;
+    }
+    shake=0;
     pet.vx = vx; pet.vy = vy;
     pet.swing = 0; pet.swingV = 0;
     const gentle = Math.hypot(vx, vy) < 300;
@@ -1024,7 +1106,8 @@
       sub: [
         { icon: '😊', img: art('happy'), label: 'Be happy', action: () => runAction('hello') },
         { icon: '🙃', img: art('idle'), label: 'Tilt head', action: () => runAction('tilt') },
-        { icon: '🍚', img: art('happy'), label: 'Eat', action: () => runAction('eat') },
+        { icon:'🍚',img:art('happy'),label:'Choose food',action:()=>Radial.open(pet.x,pet.y-petH()*0.55, Object.entries(Kitchen.meals).map(([id,[label,icon]])=>({icon,label,action:()=>runAction('eat',id)})),{onClose:refreshHover}) },
+        ...Object.entries({fish:'Go fishing',clean:'Clean screen',plane:'Paper plane',climb:'Climb',windowPeek:'Peekaboo'}).map(([key,label],i)=>({icon:['🎣','🧽','✈️','🧗','🙈'][i],label,action:()=>runAction(key)})),
         { icon: '🎤', img: art('happy'), label: 'Sing', action: () => runAction('sing') },
         { icon: '🪽', img: art('drag'), label: 'Fly', action: () => runAction('fly') },
         { icon: '🧭', img: art('walk'), label: 'Walk round', action: () => runAction('edgewalk') },
@@ -1039,8 +1122,8 @@
       img: helperArt(),
       label: 'Helpers',
       sub: [
-        ...Object.entries({hug:'Group hug',parade:'Follow me',pairs:'Hold hands',hide:'Hide & seek',play:'Chase',ride:'Piggyback',dance:'Dance'}).map(([key,label]) => ({
-          icon: {hug:'♥️',parade:'🐾',pairs:'🤝',hide:'🙈',play:'🎾',ride:'🪽',dance:'🎵'}[key],
+        ...Object.entries({hug:'Group hug',parade:'Follow me',pairs:'Hold hands',hide:'Hide & seek',play:'Chase',ride:'Piggyback',dance:'Dance',tower:'Tower',slide:'Ear slide',football:'Football',pile:'Nap pile'}).map(([key,label]) => ({
+          icon: {hug:'♥️',parade:'🐾',pairs:'🤝',hide:'🙈',play:'🎾',ride:'🪽',dance:'🎵',tower:'🗼',slide:'🛝',football:'⚽',pile:'💤'}[key],
           img: helperArt(), label, action: () => group(key),
         })),
         { icon: '➕', img: helperArt(), label: 'Send one out', disabled: helpers.count() >= helpers.MAX, action: () => runAction('helperOut') },
@@ -1054,6 +1137,7 @@
       img: art('idle'),
       label: 'More',
       sub: [
+        { icon:'🎒',label:'Pocket',action:()=>desk.openPanel('pocket') },
         { icon: '🏠', img: art('sleep'), label: home ? 'Pack up' : 'Little house', action: () => runAction('home') },
         { icon: '📝', img: art('idle'), label: 'Notes', action: () => desk.openPanel('notes') },
         { icon: '🔍', img: art('walk'), label: 'Find files', action: () => { desk.openPanel('finder'); runAction('found', 'Let me look~'); } },
@@ -1148,6 +1232,8 @@
       if (press.easeGrip) followGrip();
       // Sample the hand once per frame, regardless of mouse event frequency.
       const target = Math.max(-0.65, Math.min(0.65, (mouse.x - press.swingX) / (dt * scale * 1500)));
+      shake=Math.max(0,shake-dt*1.1)+Math.abs(target-(press.lastSwing || 0));
+      press.lastSwing=target;
       press.swingX = mouse.x;
       for (let left = dt; left > 0; left -= 1 / 120) {
         const h = Math.min(left, 1 / 120);
@@ -1184,6 +1270,8 @@
     const hands = typing.taps.map(t => Math.max(0, 1 - (time - t) / 0.16));
     const lit = typing.keys.filter((_, i) => hands[i] > 0.12);
     const p = {
+      rig:advanceRig(dt,time,pet.state,head,pet.vy,Math.max(...hands)),
+      pointer:{x:(mouse.x-pet.x)/scale,y:(mouse.y-pet.y)/scale},
       hands, lit, keys: typing.keys, meal: pet.meal,
       state: pet.state === 'peek' ? 'idle' : pet.state === 'edgewalk' ? 'walk' : pet.state,
       t: pet.state === 'edgewalk' ? time : pet.t,
@@ -1195,7 +1283,7 @@
       view: time < viewUntil ? viewIndex : lookView(),
       lean: (head.x * pet.facing - LEVELS[lookLevel + 2]) * 1.5,
       ear: head.ear + 0.012 * Math.sin(time * 1.7) + (time - earFlick < 0.5 ? 0.07 * Math.sin((time - earFlick) * 25) * (1 - (time - earFlick) * 2) : 0),
-      open: Math.min(1, Math.abs(time - (blink.until - 0.09)) / 0.09),
+      open: Math.min(time<correctionUntil?0.38:1, Math.abs(time - (blink.until - 0.09)) / 0.09),
       blink: time < blink.until, squash: pet.squash, headTilt: pet.headTilt,
     };
     ctx.save();
@@ -1224,6 +1312,17 @@
       }
     }
     ctx.scale(scale, scale);
+    if(pet.state==='prepare'){
+      const dip=Math.sin(Math.PI*pet.t/0.15);ctx.scale(1+0.07*dip,1-0.13*dip);
+    }
+    if(pet.state==='windowPeek'){
+      ctx.beginPath();ctx.rect(-petH(),-petH()*2,petH()*2,petH()*2);ctx.clip();
+      ctx.translate(0,petH()/scale*0.68*Math.sin(Math.PI*pet.t/3.5)**0.6);
+    }
+    if(tumble>0 && pet.state==='fall'){
+      tumble=Math.max(0,tumble-dt);const r=petH()/scale/2;
+      ctx.translate(0,-r);ctx.rotate(2*Math.PI*(1-tumble/0.52));ctx.translate(0,r);
+    }else tumble=0;
     if (pet.ball && rollAngle) {
       ctx.translate(0,-look.ballSize/2);ctx.rotate(rollAngle);ctx.translate(0,look.ballSize/2);
     }
@@ -1243,7 +1342,7 @@
     } else if (pet.ball || (pet.state === 'curl' && pet.t > 0.45 && !hasViews())) look.drawBall(ctx, p);
     else look.draw(ctx, p);
     if (look.hasHands && !pet.ball && ['idle','type','eat','sing'].includes(pet.state)) {
-      const style = settings.outfit === 'auto' ? (night ? 'night' : 'plain') : settings.outfit;
+      const style = settings.outfit === 'auto' ? (night ? 'night' : settings.weather || 'plain') : settings.outfit;
       drawOutfit(ctx,style,info.pet.def.views.idle*info.pet.def.artScale,time);
     }
     ctx.restore();
@@ -1254,6 +1353,22 @@
       if (!look.hasHands) Props.mic(ctx, pet.x + pet.facing * halfW() * 0.45, pet.y - petH() * 0.42, scale, pet.facing * -0.3);
       if (Math.floor(time * 3) !== Math.floor((time - dt) * 3)) floats.push({ text: Math.random() < 0.5 ? '♪' : '♫', x: pet.x + pet.facing * halfW(), y: pet.y - petH() * 0.8, vy: -45, life: 1.4, size: 16 });
     }
+    if(plane){
+      plane.t+=dt;
+      const u=Math.min(1,plane.t/1.25);
+      const x=plane.x+((plane.receiver?.x??plane.tx)-plane.x)*u;
+      const y=plane.y+((plane.receiver?.y??plane.ty)-30-plane.y)*u-90*4*u*(1-u);
+      ctx.save();ctx.translate(x,y);ctx.rotate((u-0.5)*1.3);
+      if(plane.tx<plane.x)ctx.scale(-1,1);
+      ctx.fillStyle='#fffaf2';ctx.strokeStyle='#724d40';ctx.lineWidth=1.2;
+      ctx.beginPath();ctx.moveTo(-14,-7);ctx.lineTo(16,0);ctx.lineTo(-11,8);ctx.lineTo(-5,1);ctx.closePath();ctx.fill();ctx.stroke();
+      ctx.beginPath();ctx.moveTo(-5,1);ctx.lineTo(16,0);ctx.stroke();ctx.restore();
+      if(u>=1){
+        world.floatText(plane.text,x,y);
+        if(plane.receiver && plane.text!=='♥'){plane.receiver.snack=2.6;plane.receiver.snackIcon=plane.text;}
+        plane=null;
+      }
+    }
     if (pet.state === 'type' && !look.hasHands) {
       Props.keyboard(ctx, pet.x, pet.y + 2, scale, lit);
     }
@@ -1262,13 +1377,28 @@
     }
     if (pet.state === 'sleep') drawZzz(pet.ball ? pet.x + halfW() : pet.x + halfW() * 0.6, pet.y - petH() * 0.85);
 
+    if(pet.state==='sleep' && !pet.ball && pet.t>1 && helpers.list().some(h=>h.state==='sleep')) {
+      const w=halfW()*1.35;
+      ctx.save();ctx.translate(pet.x,pet.y);ctx.scale(1,Math.min(1,pet.t-1));
+      ctx.fillStyle='#8eb8b7';ctx.strokeStyle='#5a757d';ctx.lineWidth=1.5;
+      ctx.beginPath();ctx.roundRect(-w/2,-w*0.27,w,w*0.3,10);ctx.fill();ctx.stroke();
+      ctx.fillStyle='#fff1da';ctx.fillRect(-w/2+4,-w*0.21,w-8,4*scale);ctx.restore();
+    }
     helpers.draw(ctx, dpr, time);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     drawPuffs(dt);
     drawFloats(dt);
     // pinned to-dos and countdowns float above the head
     if (pet.state !== 'peek' && pet.state !== 'edgewalk') {
-      clouds.forEach((c, i) => Props.cloud(ctx, pet.x, pet.y - petH() - 46 - i * 30, c.text));
+      clouds.forEach((c,i)=>{
+        const y=pet.y-petH()-46-i*30;
+        Props.cloud(ctx,pet.x,y,c.text);
+        if(c.kind==='focus' && c.duration){
+          const progress=Math.min(1,Math.max(0,1-(c.until-Date.now())/c.duration));
+          ctx.save();ctx.fillStyle='#ebd6bb';ctx.fillRect(pet.x-40,y+1,80,4);
+          ctx.fillStyle='#4f9d8d';ctx.fillRect(pet.x-40,y+1,80*progress,4);ctx.restore();
+        }
+      });
     }
     if (hand && press && press.hand) Props.hand(ctx, mouse.x, mouse.y, true);
     else if (hand && nearPet(mouse.x, mouse.y, 30)) Props.hand(ctx, mouse.x, mouse.y, false);
@@ -1313,6 +1443,8 @@
     if (Radial.isOpen()) {
       to = { x: 0, y: -0.8, roll: 0, head: 1 }; // up at the menu
       glance.next = 0;
+    } else if (pet.state==='type' && performance.now()-mouse.movedAt<500 && time-typing.last>0.32) {
+      to={x:gx/(d+90)*pet.facing,y:gy/(d+90),roll:0.05,head:1};
     } else if (pet.state === 'type' || pet.state === 'eat') {
       const typingNow = pet.state === 'type';
       to = { x: typingNow ? (typing.side - 0.5) * 0.35 : 0.22,

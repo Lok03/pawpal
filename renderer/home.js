@@ -77,7 +77,16 @@
   window.drawOutfit = function(c,style,h,t) {
     if(!style || style==='plain')return;
     c.save();c.translate(0,-h);c.scale(h/150,h/150);
-    if(style==='night') {
+    if(style==='rain') {
+      box(c,-20,-6,40,20,10,'#ffcd56');box(c,-29,7,58,8,4,'#ffde85');
+      for(let i=0;i<4;i++)dot(c,-30+i*20,((t*26+11*i)%29)-23,1.7,'#83caef');
+    } else if(style==='sun') {
+      box(c,-24,-5,48,19,9,'#f4c37d');box(c,-31,9,62,7,4,'#ffdb95');
+      box(c,-23,4,46,5,1,'#e48175');dot(c,20,4,5,'#fff2db');
+    } else if(style==='snow') {
+      box(c,-22,-10,44,24,11,'#8db6cf');box(c,-25,6,50,10,5,'#e4f2fa');
+      dot(c,0,-11,7,'#fff9eb');
+    } else if(style==='night') {
       c.rotate(-0.14);
       box(c,-25,-8,50,25,12,'#7f80b4');
       box(c,-27,9,54,8,4,'#fff2dc');

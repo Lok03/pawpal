@@ -478,7 +478,18 @@
       duration: (s) => ONE_SHOT[s] || null,
       after: (s) => AFTER[s] || 'idle',
       draw(ctx, p) {
-        if (look.hasHands && (p.state === 'type' || p.state === 'sing' || (p.state === 'eat' && p.meal))) {
+        if (look.hasHands && p.state==='idle' && p.rig?.hands>0.04 && !p.manualView) {
+          drawActivity(ctx,{...p,state:'settle'},views.idle[0],def.live['idle/0'],def.views.idle*scale);
+          return;
+        }
+        if (look.hasHands && p.rig && !p.manualView && p.view===0 && ['idle','tilt','pet'].includes(p.state)) {
+          const height=def.views.idle*scale;
+          const m=motion(p,def.gait,height);
+          ctx.save(); applyMotion(ctx,m,height);
+          PetRig.paint(ctx,views.idle[0],def.live['idle/0'],height,{...p,roll:p.roll+m.headRot});
+          ctx.restore(); return;
+        }
+        if (look.hasHands && (['type','sing','stretch','fish','clean','climb'].includes(p.state) || (p.state === 'eat' && p.meal))) {
           drawActivity(ctx, p, views.idle[0], def.live['idle/0'], def.views.idle * scale);
           return;
         }

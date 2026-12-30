@@ -27,7 +27,7 @@ const DEFAULT_SETTINGS = {
   helpers: 3,               // little helpers out at once (0-12)
   activity: 50,             // 0 = calm, 100 = always up to something
   sound: { on: false, volume: 0.5 },
-  outfit: 'auto', dance: false, bond: 0,
+  weather:'none', explore:false, outfit: 'auto', dance: false, bond: 0,
   typeAlong: process.platform === 'darwin' ? 'active' : 'off',         // off | active (while you type) | always
   showInFullscreen: false,  // stay visible over full-screen apps and videos
   quiet: false,             // no sounds, nothing by itself; ends when the app restarts
@@ -51,6 +51,7 @@ if (process.platform === 'darwin' && !state.settings.rhythmVersion) {
 state.settings.quiet = false;
 state.notes = { alarms: [], todos: [], focus: null, ...state.notes };
 function saveState() {
+  state.lastVisit=Date.now();
   try { fs.writeFileSync(STATE_FILE, JSON.stringify(state, null, 2)); } catch {}
 }
 
@@ -363,6 +364,7 @@ function settingsMenu() {
 
 function panelItems() {
   return [
+    { label: 'Pocket…', click: () => openPanel('pocket') },
     { label: 'Notes, alarms and to-dos…', click: () => openPanel('notes') },
     { label: 'Find files…', accelerator: FIND_SHORTCUT, click: () => openPanel('finder') },
     { label: 'Settings…', click: () => openPanel('settings') },
@@ -450,7 +452,20 @@ function buildTray() {
 }
 
 /* ---------- panel windows: settings, notes, find files ---------- */
-const PANEL_SIZE = { settings: [440, 620], notes: [400, 600], finder: [560, 600] };
+function visitNext() {
+  const displays=screen.getAllDisplays();
+  if(displays.length<2)return false;
+  state.display=displays[(displays.findIndex(d=>d.id===petDisplay().id)+1)%displays.length].id;
+  saveState();refit();command('recall');return true;
+}
+const clearClips=require('./lib/pocket')({panels,petDisplay,move:visitNext,overlay:()=>win,command});
+ipcMain.on('pet:correction',e=>{
+  if(Object.values(panels).some(p=>p.webContents===e.sender) && state.settings.typeAlong!=='off')command('correct');
+});
+ipcMain.on('pet:explore',e=>{
+  if(e.sender===win?.webContents && state.settings.explore && !state.settings.quiet && !state.settings.stayPut)visitNext();
+});
+const PANEL_SIZE = { pocket:[560,670], settings: [440, 620], notes: [400, 600], finder: [560, 600] };
 function openPanel(name) {
   if (!PANEL_SIZE[name]) return;
   const open = panels[name];
@@ -458,14 +473,14 @@ function openPanel(name) {
   const [width, height] = PANEL_SIZE[name];
   const p = new BrowserWindow({
     width, height, minWidth: 340, minHeight: 360, show: false,
-    title: { settings: 'Desk Pet Settings', notes: 'Notes', finder: 'Find files' }[name],
+    title: { pocket:'Pocket', settings: 'Desk Pet Settings', notes: 'Notes', finder: 'Find files' }[name],
     backgroundColor: '#FFF8EE',
     webPreferences: { preload: path.join(__dirname, 'panel-preload.js') },
   });
   p.setMenuBarVisibility(false);
   p.loadFile(path.join(__dirname, 'renderer', 'panels', `${name}.html`));
   p.once('ready-to-show', () => { p.show(); if (process.platform === 'darwin') app.focus({ steal: true }); });
-  p.on('closed', () => { delete panels[name]; });
+  p.on('closed', () => { if(name==='pocket')clearClips(); delete panels[name]; });
   panels[name] = p;
   if (name === 'finder') finder.build();
 }
@@ -508,7 +523,7 @@ function updateClouds() {
   const now = Date.now();
   const clouds = [];
   const n = state.notes;
-  if (n.focus) clouds.push({ kind: 'focus', text: `⏳ ${n.focus.label || 'Focus'} ${fmtClock(n.focus.until - now)}` });
+  if (n.focus) clouds.push({ kind: 'focus', until:n.focus.until, duration:n.focus.duration, text: `⏳ ${n.focus.label || 'Focus'} ${fmtClock(n.focus.until - now)}` });
   const ow = /^(\d{1,2}):(\d{2})$/.exec(state.settings.offWork || '');
   if (ow) {
     const end = new Date(); end.setHours(Number(ow[1]), Number(ow[2]), 0, 0);
@@ -537,7 +552,7 @@ function tickNotes() {
   }
   if (n.focus && n.focus.until <= now) {
     command('alarm', `✅ ${n.focus.label || 'Focus'} done! Take a break~`);
-    n.focus = null; saveNotes();
+    n.focus = null; saveNotes();command('celebrate');
   }
   for (const [key, text] of [['offWork', '🏠 Time to go home!'], ['bedtime', '🌙 It\'s late. Time for bed~']]) {
     const m = /^(\d{1,2}):(\d{2})$/.exec(state.settings[key] || '');
@@ -589,7 +604,7 @@ ipcMain.handle('notes:toggle-todo', (_e, id, field) => {
 });
 ipcMain.handle('notes:remove-todo', (_e, id) => { state.notes.todos = state.notes.todos.filter((t) => t.id !== id); saveNotes(); });
 ipcMain.handle('notes:focus', (_e, minutes, label) => {
-  state.notes.focus = minutes ? { until: Date.now() + Number(minutes) * 60e3, label: String(label || '').slice(0, 30) } : null;
+  state.notes.focus = minutes ? { duration:Number(minutes)*60000, until: Date.now() + Number(minutes) * 60e3, label: String(label || '').slice(0, 30) } : null;
   saveNotes();
 });
 function insideRoots(p) { return typeof p === 'string' && finder.ROOTS.some((r) => p.startsWith(r + path.sep)); }
@@ -637,7 +652,15 @@ if (!app.requestSingleInstanceLock()) {
   });
   app.whenReady().then(() => {
     if (process.platform === 'darwin' && app.dock) app.dock.hide();
+    const absent=Date.now()-Number(state.lastVisit||Date.now());
+    state.lastVisit=Date.now();
+    app.on('before-quit',()=>{state.lastVisit=Date.now();saveState();});
     createWindow();
+    win.webContents.once('did-finish-load',()=>{
+      if(absent>48*3600000)setTimeout(()=>command('reunion'),2500);
+    });
+    powerMonitor.on('on-battery',()=>command('power','Battery time. Let’s save energy!'));
+    powerMonitor.on('on-ac',()=>command('power','Charging up! ⚡'));
     buildTray();
     startWindowHelper();
     syncRhythm();
