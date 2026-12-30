@@ -90,7 +90,11 @@
         break;
       }
       case 'squash': { const q = p.squash || 0; m.sy = 1 - 0.45 * q; m.sx = 1 + 0.35 * q; break; }
-      case 'turn': { m.sx = Math.max(0.06, Math.abs(Math.cos(Math.PI * Math.min(t / 0.7, 1)))); break; }
+      case 'turn': {
+        if (p.round) { const k = Math.sin(Math.PI * Math.min(t / 0.7, 1)); m.sx = 1 - 0.3 * k * k; m.dy = -12 * k; break; }
+        m.sx = Math.max(0.06, Math.abs(Math.cos(Math.PI * Math.min(t / 0.7, 1))));
+        break;
+      }
       case 'fly': { m.rot = 0.07 * Math.sin(time * 3); m.sy = 1.04; break; }
       case 'sing': { m.rot = 0.09 * Math.sin(time * 3.2); m.sy = 1 + 0.03 * Math.sin(time * 6.4); m.headRot = 0.1 * Math.sin(time * 3.2); break; }
       case 'curl':
@@ -265,6 +269,19 @@
     const parts = def.parts || null;   // { body, head, pivot: {x, y} } same canvas size as the main image
     const partImgs = {};
     const loads = Object.entries(files).map(async ([s, f]) => { imgs[s] = await loadImage(baseUrl + f); });
+    // Front, slight right, right diagonal, profile, rear diagonal, back,
+    // left rear diagonal, left profile and left diagonal.
+    const views = {};
+    for (const pose of Object.keys(def.views || {})) {
+      const frames = Array.from({ length: 9 }, (_, i) => loadImage(baseUrl + 'views/' + pose + '/' + i + '.png'));
+      loads.push(Promise.all(frames).then((v) => { views[pose] = v; }).catch((e) => console.warn(e.message)));
+    }
+    function drawView(ctx, pose, index, height, maxWidth) {
+      const frame = views[pose][index];
+      const ratio = Math.min(height / frame.height, maxWidth / frame.width);
+      const w = frame.width * ratio; const h = frame.height * ratio;
+      ctx.drawImage(frame, -w / 2, -h, w, h);
+    }
     if (parts) {
       for (const k of ['body', 'head']) loads.push(loadImage(baseUrl + parts[k]).then((i) => { partImgs[k] = i; }));
     }
@@ -288,6 +305,21 @@
         const w = img.width * scale; const h = img.height * scale;
         // feet point: per-pose "anchors" first, then the main "anchor", then bottom-centre
         const poseName = Object.keys(imgs).find((k) => imgs[k] === img);
+        let view = p.view;
+        if (p.state === 'turn' && views.idle && view == null) {
+          // The engine reverses facing halfway through the turn.
+          const start = p.t < 0.35 ? p.facing : -p.facing;
+          const step = Math.min(6, Math.floor(p.t * 10));
+          view = start > 0 ? 2 + step : 8 - step;
+          m.sx = 1;
+        }
+        if (view != null && views[poseName]) {
+          ctx.save();
+          applyMotion(ctx, m, h);
+          drawView(ctx, poseName, view, def.views[poseName] * scale, w);
+          ctx.restore();
+          return;
+        }
         const an = (def.anchors && def.anchors[poseName]) || anchor;
         const ax = (an ? an.x : img.width / 2) * scale;
         const ay = (an ? an.y : img.height) * scale;
@@ -319,7 +351,8 @@
           const b = look.ballSize; const bounce = Math.abs(Math.sin(p.time * 5));
           const r = imgs.ball.height / imgs.ball.width;
           ctx.save(); ctx.scale(1 / (0.92 + 0.08 * bounce), 0.92 + 0.08 * bounce);
-          ctx.drawImage(imgs.ball, -b / 2, -b * r, b, b * r);
+          if (p.view != null && views.ball) drawView(ctx, 'ball', p.view, b, b);
+          else ctx.drawImage(imgs.ball, -b / 2, -b * r, b, b * r);
           ctx.restore();
         } else {
           drawProceduralBall(ctx, p, colors.ball || colors.body || '#FFF1DC', colors.outline || '#5A3B2A', look.ballSize);

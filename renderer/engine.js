@@ -59,6 +59,7 @@
   const blink = { next: 2 + Math.random() * 3, until: 0 };
   let bubbleTimer = 0;
   let time = 0;
+  let viewIndex = 0; let viewUntil = 0; let viewScroll = 0;
   let puffs = [];
   let floats = [];
   let cushionK = 0;
@@ -67,8 +68,9 @@
   let lookBack = 0;
   // where it looks (-1..1, x is forwards): the eyes get there first, then the head
   const eyes = { x: 0, y: 0 };
-  const head = { x: 0, y: 0, roll: 0 };
+  const head = { x: 0, y: 0, roll: 0, vx: 0, vy: 0, vr: 0, ear: 0, ve: 0, facing: 1 };
   const glance = { x: 0, y: 0, roll: 0, head: 1, next: 0 };
+  const aim = { x: 0, y: 0 }; // where the head is heading
   let earFlick = -9;
   let scaleSaveTimer = 0;
 
@@ -125,6 +127,7 @@
       try { await l.ready; } catch (e) { console.error(e); say(`Can't load art: ${e.message}`, 5); return; }
       const morphing = look && !first;
       look = l; lookKey = key;
+      viewUntil = 0;
       Props.load(next.pet.def.props, next.pet.baseUrl);
       helpers.setLook(next.pet.def, next.pet.baseUrl);
       if (morphing) { puff(); pet.ball = false; setState('happy'); }
@@ -529,7 +532,7 @@
         const dx = mouse.x - pet.x;
         if (!pet.ball && Math.abs(dx) > 80 && Math.abs(dx) < 500 && Math.sign(dx) !== pet.facing && Math.abs(mouse.y - pet.y) < 400) {
           lookBack += dt;
-          if (lookBack > 0.7) { lookBack = 0; setState('turn'); break; }
+          if (lookBack > (looksRound() ? 2.5 : 0.7)) { lookBack = 0; setState('turn'); break; }
         } else lookBack = 0;
         if (pet.t > nextIdleThink) {
           nextIdleThink = (3 + Math.random() * 7) / Math.max(0.3, activity());
@@ -914,6 +917,20 @@
 
   // Ctrl + scroll (or a trackpad pinch) on the pet changes its size
   canvas.addEventListener('wheel', (e) => {
+    if (mouse.over && e.altKey && !e.ctrlKey && info?.pet.def.views && e.deltaY) {
+      e.preventDefault();
+      if (time >= viewUntil) {
+        viewIndex = pet.facing > 0 ? 2 : 8;
+        viewScroll = 0;
+      }
+      viewScroll += e.deltaY;
+      if (time >= viewUntil || Math.abs(viewScroll) >= 40) {
+        viewIndex = (viewIndex + Math.sign(viewScroll) + 9) % 9;
+        viewScroll = 0;
+      }
+      viewUntil = time + 2;
+      return;
+    }
     if (!e.ctrlKey || !mouse.over) return;
     e.preventDefault();
     scale = Math.max(0.4, Math.min(2.5, scale * (1 - e.deltaY * 0.004)));
@@ -971,9 +988,10 @@
       state: pet.state === 'peek' ? 'idle' : pet.state === 'edgewalk' ? 'walk' : pet.state,
       t: pet.state === 'edgewalk' ? time : pet.t,
       time, facing: pet.facing, gaze: eyes, turn: head, roll: head.roll,
-      ear: 0.012 * Math.sin(time * 1.7) + (time - earFlick < 0.5 ? 0.07 * Math.sin((time - earFlick) * 25) * (1 - (time - earFlick) * 2) : 0),
+      view: time < viewUntil ? viewIndex : null,
+      ear: head.ear + 0.012 * Math.sin(time * 1.7) + (time - earFlick < 0.5 ? 0.07 * Math.sin((time - earFlick) * 25) * (1 - (time - earFlick) * 2) : 0),
       open: Math.min(1, Math.abs(time - (blink.until - 0.09)) / 0.09),
-      blink: time < blink.until, squash: pet.squash, headTilt: pet.headTilt,
+      blink: time < blink.until, round: looksRound(), squash: pet.squash, headTilt: pet.headTilt,
     };
     ctx.save();
     if (pet.state === 'peek') {
@@ -1037,30 +1055,56 @@
     refreshHover();
   }
 
-  // Follow the cursor while it's close and moving. Otherwise glance about,
-  // sometimes with a little head tilt, sometimes with only the eyes.
+  // can this pet turn its head to both sides? (see "ball" in face.js)
+  const looksRound = () => !!(info.pet.def.live && info.pet.def.live.idle && info.pet.def.live.idle.ball);
+
+  // Follow the cursor while it's close and moving. Otherwise look somewhere and
+  // hold it for a few seconds, like an animal: a quick turn, then still.
   function updateGaze(dt) {
+    // the body turned round under the head, so the head keeps looking the same way
+    if (head.facing !== pet.facing) {
+      head.facing = pet.facing;
+      for (const o of [head, eyes, aim]) o.x = -o.x;
+      head.vx = -head.vx; head.roll = -head.roll; head.vr = -head.vr; head.ear = -head.ear; head.ve = -head.ve;
+      glance.x = 0; glance.roll = 0;
+    }
     const gx = mouse.x - pet.x; const gy = mouse.y - (pet.y - petH() * 0.6);
     const d = Math.hypot(gx, gy);
     let to = glance;
-    if (d < 700 && performance.now() - mouse.movedAt < 2500) {
+    if (Radial.isOpen()) {
+      to = { x: 0, y: -0.8, roll: 0, head: 1 }; // up at the menu
+      glance.next = 0;
+    } else if (d < 700 && performance.now() - mouse.movedAt < 2500) {
       to = { x: (gx / (d + 90)) * pet.facing, y: gy / (d + 90), roll: 0, head: 1 };
       glance.next = 0;
     } else if (settings.quiet) {
       Object.assign(glance, { x: 0, y: 0, roll: 0, next: 0 });
     } else if (time > glance.next) {
-      const rest = Math.random() < 0.4;
-      glance.x = rest ? 0 : Math.random() * 2 - 1;
-      glance.y = rest ? 0 : Math.random() * 0.9 - 0.5;
-      glance.roll = Math.random() < 0.3 ? (Math.random() - 0.5) * 0.24 : 0;
-      glance.head = Math.random() < 0.3 ? 0.2 : 1;
-      glance.next = time + 1.2 + Math.random() * 3;
+      const pick = Math.random();
+      glance.head = pick < 0.25 ? 0 : 1; // sometimes only the eyes move
+      glance.x = pick < 0.25 ? Math.random() * 2 - 1 : pick < 0.5 ? 0 : (pick < 0.75 ? 1 : -1) * (0.6 + Math.random() * 0.4);
+      glance.y = Math.random() * 0.8 - 0.45;
+      glance.roll = Math.random() < 0.35 ? (Math.random() < 0.5 ? -1 : 1) * (0.07 + Math.random() * 0.07) : 0;
+      glance.next = time + 2 + Math.random() * 3.5;
       if (Math.random() < 0.25) earFlick = time;
     }
-    const fast = Math.min(1, dt * 14); const slow = Math.min(1, dt * 5);
+    const fast = Math.min(1, dt * 22);
     eyes.x += (to.x - eyes.x) * fast; eyes.y += (to.y - eyes.y) * fast;
-    head.x += (to.x * to.head - head.x) * slow; head.y += (to.y * to.head - head.y) * slow;
-    head.roll += (to.roll - head.roll) * slow;
+    // small changes only move the eyes; the head follows once it's worth it
+    const hx = to.x * to.head; const hy = to.y * to.head;
+    if (Math.hypot(hx - aim.x, hy - aim.y) > 0.22) {
+      if (Math.abs(hx - aim.x) > 0.8 && time > blink.until) { blink.until = time + 0.2; blink.next = 2.5 + Math.random() * 4; } // eyes close on a big turn
+      aim.x = hx; aim.y = hy;
+    }
+    // springs: a soft start, a tiny overshoot, and the ears swing after the head
+    for (let left = Math.min(dt, 0.1); left > 0; left -= 1 / 120) {
+      const h = Math.min(left, 1 / 120);
+      const dip = Math.min(0.35, Math.abs(head.vx) * 0.06); // the head dips a little halfway through a turn
+      head.vx += ((aim.x - head.x) * 130 - head.vx * 17) * h; head.x += head.vx * h;
+      head.vy += ((aim.y + dip - head.y) * 130 - head.vy * 17) * h; head.y += head.vy * h;
+      head.vr += ((to.roll + aim.x * 0.03 - head.roll) * 70 - head.vr * 13) * h; head.roll += head.vr * h;
+      head.ve += ((-head.vx * 0.018 - head.ear) * 160 - head.ve * 9) * h; head.ear += head.ve * h;
+    }
   }
 
   function drawZzz(x, y) {

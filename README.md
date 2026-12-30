@@ -42,6 +42,7 @@ quit it and run this again after changing code or pictures here.
 | Put it down at the left or right screen edge | Hides with just the head peeking out; click to bring it back |
 | Drag it past the edge towards another monitor | Moves to that screen, helpers too. Comes back if you unplug it |
 | Hold Ctrl and scroll on it (or pinch on a trackpad) | Bigger or smaller |
+| Hold Option/Alt and scroll over Bunny Girl or Girl | Rotate through nine full-body angles. Normal tracking resumes after two seconds without scrolling |
 | **Right-click** | Menu of colourful pills: sleep, change form, petting hand, actions, helpers, ball form, More |
 | **Middle-click** | Petting hand 🖐️: rub her head for hearts, press down to squash her (a helper pops out), push sideways to tilt her head, pull up to lift. Middle-click again to stop |
 
@@ -56,6 +57,7 @@ quit it and run this again after changing code or pictures here.
 
 **Her face is alive**: her eyes, then her head, follow the cursor when it moves nearby. When it
 doesn't, she looks somewhere and holds it, tilts her head, blinks and flicks her ears.
+Her head really turns to both sides, using the drawings in `views`.
 
 **By itself** she:
 - walks around, tilts her head, sometimes sings or flies;
@@ -118,6 +120,7 @@ See **[ART-GUIDE.md](ART-GUIDE.md)** for what images to make.
 | `pixelArt` | `true` keeps pixels crisp |
 | `lines` | Things it says in the speech bubble |
 | `live` | Where the head and eyes are in a picture, so they can move. One entry per pose; see the top of `renderer/face.js`. If you replace a picture, update its numbers |
+| `views` | Pose heights in source pixels. Each pose has nine cropped PNGs in `views/<pose>/0.png` through `8.png`, ordered front, slight right, front-right, right, back-right, back, back-left, left, front-left. Ball form uses `ballSize` |
 
 After editing, choose **Reload pet files** in the tray menu.
 

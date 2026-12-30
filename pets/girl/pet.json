@@ -27,6 +27,7 @@
     "ball": "ball.png"
   },
   "ballSize": 64,
+  "views": { "idle": 1450, "walk": 1450, "happy": 1360, "drag": 1510, "sleep": 1040, "ball": 512 },
   "lines": [
     "Hello~",
     "What are we doing today?",
