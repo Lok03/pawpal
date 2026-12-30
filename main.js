@@ -27,7 +27,7 @@ const DEFAULT_SETTINGS = {
   helpers: 3,               // little helpers out at once (0-12)
   activity: 50,             // 0 = calm, 100 = always up to something
   sound: { on: false, volume: 0.5 },
-  typeAlong: 'off',         // off | active (while you type) | always
+  typeAlong: process.platform === 'darwin' ? 'active' : 'off',         // off | active (while you type) | always
   showInFullscreen: false,  // stay visible over full-screen apps and videos
   quiet: false,             // no sounds, nothing by itself; ends when the app restarts
   bedtime: '',              // "23:00": says good night, then no water/stretch reminders until 5:00
@@ -119,7 +119,7 @@ function send(channel, ...args) {
   if (win && !win.isDestroyed()) win.webContents.send(channel, ...args);
 }
 function sendInfo() { send('pet:info', petInfo()); }
-function sendSettings() { send('pet:settings', { settings: state.settings, scale: state.scale }); sendPanels(); }
+function sendSettings() { syncRhythm(); send('pet:settings', { settings: state.settings, scale: state.scale }); sendPanels(); }
 function command(name, arg) { send('pet:command', name, arg); }
 
 /* ---------- other apps' windows (so the pet can sit on them) ---------- */
@@ -163,6 +163,27 @@ function checkFullscreen() {
   if (full === fullscreenHidden || !win) return;
   fullscreenHidden = full;
   if (full) win.hide(); else if (!userHidden) win.showInactive();
+}
+
+// Start sampling only when the user has selected a typing mode.
+let rhythm = null;
+function syncRhythm() {
+  const enabled = process.platform === 'darwin' && !state.settings.quiet
+    && ['active', 'always'].includes(state.settings.typeAlong);
+  if (!enabled) {
+    if (rhythm) rhythm.kill();
+    rhythm = null;
+    return;
+  }
+  if (rhythm) return;
+  const child = spawn(path.join(__dirname, 'bin', 'windows-helper'),
+    [String(process.pid), '--rhythm'], { stdio: ['ignore', 'pipe', 'ignore'] });
+  rhythm = child;
+  require('node:readline').createInterface({ input: child.stdout }).on('line', line => {
+    if (child === rhythm && line === 'tap' && win?.isVisible()) send('pet:tap');
+  });
+  child.on('error', e => console.warn('Typing unavailable', e.message));
+  child.on('close', () => { if (rhythm === child) rhythm = null; });
 }
 
 function startWindowHelper() {
@@ -561,6 +582,9 @@ ipcMain.handle('finder:copy', (_e, p) => { if (insideRoots(p)) clipboard.writeTe
 
 /* ---------- messages from the page ---------- */
 ipcMain.handle('pet:get-info', () => petInfo());
+ipcMain.on('pet:typing', (event, mode) => {
+  if (event.sender === win?.webContents && ['off', 'active', 'always'].includes(mode)) setSetting('typeAlong', mode);
+});
 ipcMain.handle('pet:get-windows', () => perches(lastWindows));
 ipcMain.on('pet:capture', (_e, capture) => {
   if (win) win.setIgnoreMouseEvents(!capture, { forward: true });
@@ -592,6 +616,8 @@ if (!app.requestSingleInstanceLock()) {
     createWindow();
     buildTray();
     startWindowHelper();
+    syncRhythm();
+    app.on('will-quit', () => rhythm?.kill());
     globalShortcut.register(HIDE_SHORTCUT, toggleVisible);
     globalShortcut.register(FIND_SHORTCUT, () => openPanel('finder'));
     // seconds since you last touched the mouse or keyboard

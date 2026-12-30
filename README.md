@@ -64,7 +64,8 @@ Her head really turns to both sides, using the drawings in `views`.
 - jumps up onto windows and sits on their top edge (falling off if the window closes or gets covered);
 - looks back when the mouse goes behind her;
 - yawns and naps on a cushion when you've been away for 3 minutes, and wakes when you come back;
-- types along on a little keyboard while you're busy (off by default).
+- types along on a little keyboard when you type. It only counts key presses: which keys you
+  press is never read.
 
 She hides by herself when a full-screen app or video is in front.
 
@@ -130,6 +131,7 @@ After editing, choose **Reload pet files** in the tray menu.
 - `renderer/engine.js` - behaviour: states, physics, mouse
 - `renderer/looks.js` - how the pet is drawn
 - `renderer/face.js` - makes a flat picture turn its head, look around and blink
+- `renderer/actions.js` - arms and hands for eating, singing and typing
 - `renderer/helpers.js` - the little helpers
 - `renderer/radial.js` - the right-click menu
 - `renderer/props.js`, `renderer/sound.js` - cushion, plate, mic, wings and so on; sound effects

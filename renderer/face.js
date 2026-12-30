@@ -24,7 +24,7 @@
     uniform vec2 size, neck, turn, gaze;
     uniform vec4 head, eyes[2];
     uniform vec3 skin;
-    uniform float lashes, roll, open, earsY, ear, lod;
+    uniform float lashes, roll, open, earsY, ear, lod, breath;
     // the picture at q, with the inside of the eyes moved towards the gaze
     vec4 look(vec2 q) {
       for (int i = 0; i < 2; i++) {
@@ -62,6 +62,15 @@
     }
     void main() {
       vec2 q = (uv * ${(1 + 2 * PAD).toFixed(2)} - ${PAD.toFixed(2)}) * size;
+      // Offset the two ear tips independently. Let hair and knitwear settle
+      // a fraction later than the chest, keeping the feet fixed.
+      float torso = smoothstep(neck.y - head.w * 0.2, neck.y + head.w * 0.3, q.y)
+                  * (1.0 - smoothstep(neck.y + head.w * 0.3, size.y, q.y));
+      q.x -= (q.x - neck.x) * torso * breath * 0.018;
+      q.y += head.w * 0.018 * breath * torso;
+      if (earsY > 0.0) q.x += sign(q.x-head.x) * breath * head.z * 0.034
+                            * (1.0-smoothstep(0.0,earsY,q.y));
+      else q.x -= torso * (roll + ear) * head.z * 0.3;
       // tilt the head round the neck, fading out into the body
       float a = -roll * (1.0 - smoothstep(neck.y - head.w * 0.2, neck.y + head.w * 0.25, q.y));
       vec2 d = q - neck;
@@ -95,7 +104,7 @@
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
     const a = gl.getAttribLocation(prog, 'a');
     gl.enableVertexAttribArray(a); gl.vertexAttribPointer(a, 2, gl.FLOAT, false, 0, 0);
-    u = Object.fromEntries(['size', 'neck', 'turn', 'gaze', 'head', 'eyes', 'skin', 'roll', 'open', 'earsY', 'ear', 'lod', 'lashes'].map((n) => [n, gl.getUniformLocation(prog, n)]));
+    u = Object.fromEntries(['size', 'neck', 'turn', 'gaze', 'head', 'eyes', 'skin', 'roll', 'open', 'earsY', 'ear', 'lod', 'lashes', 'breath'].map((n) => [n, gl.getUniformLocation(prog, n)]));
     textures = new WeakMap();
   }
   // the graphics card can drop everything, e.g. after sleep: the pet is flat until it's back
@@ -140,6 +149,7 @@
     gl.uniform1f(u.open, Math.max(0.14, f.open));
     gl.uniform1f(u.earsY, cfg.ears || 0);
     gl.uniform1f(u.ear, f.ear);
+    gl.uniform1f(u.breath, f.breath || 0);
     gl.uniform1f(u.lod, Math.max(0, Math.log2(img.width / (w * zoom))));
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     ctx.drawImage(canvas, x - w * PAD, y - h * PAD, w * (1 + 2 * PAD), h * (1 + 2 * PAD));

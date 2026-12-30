@@ -370,7 +370,7 @@
       const live = def.live && def.live.stride;
       if (!live || !drawFace(ctx, frame, x, y, w, h, live, {
         gaze: p.gaze, turn: p.turn, open: p.open,
-        roll: p.roll - 0.025 * Math.sin(phase - 0.5), ear: p.ear,
+        roll: p.roll - 0.025 * Math.sin(phase - 0.5), ear: p.ear + Math.sin(phase-0.6)*0.04, breath: Math.sin(phase),
       })) ctx.drawImage(frame, x, y, w, h);
       ctx.restore();
     }
@@ -407,7 +407,7 @@
       const side = p && p.facing * flip; // gaze and roll are measured forwards, the views as seen on screen
       if (!cfg || !p || !drawFace(ctx, frame, x, -h, w, h, cfg, {
         gaze: { x: p.gaze.x * side, y: p.gaze.y }, turn: { x: p.lean * flip, y: p.turn.y },
-        roll: (m.headRot + p.roll) * side, ear: p.ear * side, open: p.open,
+        roll: (m.headRot + p.roll) * side, ear: p.ear * side, open: p.open, breath: Math.sin(p.time * 2.4 - 0.5),
       })) ctx.drawImage(frame, x, -h, w, h);
       ctx.restore();
     }
@@ -442,6 +442,11 @@
       ballSize: def.ballSize || 46,
       ready: Promise.all(loads).then(() => {
         look.size = { w: imgs.idle.width * scale, h: imgs.idle.height * scale };
+        // Reuse the loaded drawings without running a live face shader per helper.
+        look.hasHands = !!(views.idle && def.live?.['idle/0'] && def.activityRig);
+        if (views.idle && views.ball) {
+          look.helperFrame = (pose, index) => (views[pose] || views.idle)[index];
+        }
         if (transition) look.morphFrom = morph.from;
         look.hasPickup = !!(lift && toss);
       }),
@@ -461,6 +466,10 @@
       duration: (s) => ONE_SHOT[s] || null,
       after: (s) => AFTER[s] || 'idle',
       draw(ctx, p) {
+        if (look.hasHands && (p.state === 'type' || p.state === 'sing' || (p.state === 'eat' && p.meal))) {
+          drawActivity(ctx, p, views.idle[0], def.live['idle/0'], def.views.idle * scale);
+          return;
+        }
         if (look.hasPickup && !p.manualView && (p.state === 'drag' ||
             (p.state === 'fall' && p.fromDrag) || (p.state === 'land' && p.impact != null))) {
           drawPickup(ctx, p);

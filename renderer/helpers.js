@@ -1,11 +1,11 @@
-// Little helpers: small round creatures that come out of the pet and keep it
+// Little helpers: miniature companions that come out of the pet and keep it
 // company. They hop around, can be clicked, picked up, thrown (knocking others
 // over like bowling pins), stacked into towers, merged into bigger ones,
 // fired from a slingshot, sneeze at each other, sleep round the pet, and
 // carry the plate at mealtime.
 //
-// Drawn in code in the pet's "colors.helper", or from "helper": { "image": … }
-// in pet.json.
+// Custom helper art takes priority, followed by the pet's own views,
+// then the round procedural fallback for pets without views.
 /* global window, Image, performance */
 (function () {
   const G = 2400;
@@ -20,14 +20,21 @@
     let grabbed = null;
 
     const s = () => world.scale();
-    const radius = (h) => 12 * s() * Math.sqrt(h.level);
+    const unit = (h) => s() * Math.sqrt(h.level);
+    const radius = (h) => (look.frame ? 16 : 12) * unit(h);
+    function halfHeight(h) {
+      if (!look.frame) return radius(h);
+      const frame = miniFrame(h);
+      return Math.min(world.pet.ball ? radius(h) : 24 * unit(h), radius(h) * frame.height / frame.width);
+    }
     const byId = (id) => list.find((h) => h.id === id);
     const isFree = (h) => ['idle', 'sleep', 'dizzy', 'grumpy'].includes(h.state) && !h.carry;
 
-    function setLook(def, baseUrl) {
+    function setLook(def, baseUrl, petLook) {
       const c = def.colors || {};
       look = { color: c.helper || c.ball || c.body || '#FFF1DC', outline: c.outline || '#3B2A1E', blush: c.blush || '#FFB3B3', img: null };
       if (def.helper && def.helper.image) { const i = new Image(); i.src = baseUrl + def.helper.image; look.img = i; }
+      else look.frame = petLook?.helperFrame;
     }
 
     function spawn() {
@@ -52,7 +59,7 @@
       if (['drag', 'fall', 'jump', 'peek', 'edgewalk', 'fly'].includes(p.state)) return null;
       return { x: p.x, y: p.y - world.petH() * (p.state === 'sleep' ? 0.8 : 0.96), w: world.halfW() * 0.8 };
     }
-    function topOfHelper(b) { return { x: b.x, y: b.y - radius(b) * 2, w: radius(b) * 0.9 }; }
+    function topOfHelper(b) { return { x: b.x, y: b.y - halfHeight(b) * 2, w: radius(b) * 0.9 }; }
     function baseOf(h) {
       if (!h.on) return null;
       if (h.on.kind === 'pet') return topOfPet();
@@ -85,13 +92,13 @@
       const sc = world.screen(); const r = radius(h);
       if (h.x < sc.left + r) { h.x = sc.left + r; h.vx = Math.abs(h.vx) * 0.6; }
       if (h.x > sc.right - r) { h.x = sc.right - r; h.vx = -Math.abs(h.vx) * 0.6; }
-      if (h.y - 2 * r < sc.top) { h.y = sc.top + 2 * r; h.vy = Math.abs(h.vy) * 0.4; }
+      if (h.y - 2 * halfHeight(h) < sc.top) { h.y = sc.top + 2 * halfHeight(h); h.vy = Math.abs(h.vy) * 0.4; }
       // knock over others like bowling pins
       const speed = Math.hypot(h.vx, h.vy);
       if (speed > 550) {
         for (const o of list) {
           if (o === h || !isFree(o) && o.state !== 'stacked') continue;
-          if (Math.hypot(o.x - h.x, (o.y - radius(o)) - (h.y - r)) < r + radius(o)) {
+          if (Math.hypot(o.x - h.x, (o.y - halfHeight(o)) - (h.y - halfHeight(h))) < r + radius(o)) {
             o.on = null; setState(o, 'air'); o.vx = h.vx * 0.6 + (o.x - h.x) * 4; o.vy = -380; o.spin = true;
             h.vx *= 0.7;
             world.sound('helper');
@@ -100,7 +107,7 @@
         // bump off the pet's tummy
         const p = world.pet;
         if (!['drag', 'peek', 'ball'].includes(p.state) && Math.abs(h.x - p.x) < world.halfW() * 0.7
-            && h.y > p.y - world.petH() * 0.8 && h.y - r < p.y) {
+            && h.y > p.y - world.petH() * 0.8 && h.y - halfHeight(h) < p.y) {
           h.vx = -h.vx * 0.5 + (h.x < p.x ? -120 : 120);
           world.petBumped();
         }
@@ -162,7 +169,7 @@
               else setState(h, 'sleep');
               break;
             }
-            const md = Math.hypot(world.mouse.x - h.x, world.mouse.y - (h.y - radius(h)));
+            const md = Math.hypot(world.mouse.x - h.x, world.mouse.y - (h.y - halfHeight(h)));
             if (world.quiet()) { h.next = h.t + 1; break; }
             if (md < 50 && h.hopCool <= 0) { h.hopCool = 5; h.vy = -260; h.vx = 0; setState(h, 'air'); break; }
             if (h.t > h.next) {
@@ -205,7 +212,7 @@
           case 'carry': {
             const c = h.carry;
             if (!c || c.tx == null) { h.carry = null; setState(h, 'idle'); break; }
-            if (Math.abs(c.tx - h.x) < 8 && h.vy === 0) { if (c.onArrive) { c.onArrive(h); c.onArrive = null; } break; }
+            if (Math.abs(c.tx - h.x) < 8 && h.vy === 0) { if (c.onArrive) { c.onArrive(h); c.onArrive = null; if (h.carry === c) h.carry = null; } break; }
             if (h.t > 0.35) { setState(h, 'carry'); h.vy = -200; h.vx = Math.max(-140, Math.min(140, (c.tx - h.x) * 2)); h.facing = Math.sign(h.vx) || h.facing; }
             if (h.vy !== 0 || h.y < world.screen().floor) {
               h.vy += G * dt; h.x += h.vx * dt; h.y += h.vy * dt;
@@ -220,19 +227,53 @@
     }
 
     /* ---------- drawing ---------- */
+    function miniFrame(h) {
+      let pose = 'idle';
+      if (world.pet.ball) pose = 'ball';
+      else if (h.state === 'nap' || h.state === 'sleep') pose = 'sleep';
+      else if (h.state === 'drag' || h.state === 'aim') pose = 'drag';
+      else if (h.state === 'air' && !h.spin) pose = 'happy';
+
+      // Look forward near the pointer and turn slightly towards it from afar.
+      return look.frame(pose, Math.abs(miniDirection(h)));
+    }
+
+    function miniDirection(h) {
+      const dx = world.mouse.x - h.x;
+      return h.state === 'air' ? h.facing : Math.abs(dx) > 80 ? Math.sign(dx) : 0;
+    }
+
+    function drawMini(ctx, h, height) {
+      const frame = miniFrame(h);
+      const k = height / frame.height;
+      const w = frame.width * k;
+      ctx.save();
+      if (miniDirection(h) < 0) ctx.scale(-1, 1);
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(frame, -w / 2, -frame.height * k, w, frame.height * k);
+      ctx.restore();
+    }
+
     function draw(ctx, dpr, time) {
       for (const h of list) {
         const r = radius(h);
+        const ry = halfHeight(h);
         ctx.save();
         ctx.setTransform(dpr, 0, 0, dpr, h.x * dpr, h.y * dpr);
         let sy = 1;
         if (h.state === 'idle' || h.state === 'sleep' || h.state === 'nap') sy = 1 + 0.04 * Math.sin(time * 3 + h.id);
-        if (h.state === 'air' && h.spin) ctx.rotate(h.t * 12 * Math.sign(h.vx || 1));
+        if (h.state === 'air' && h.spin) {
+          ctx.translate(0, -ry);
+          ctx.rotate(h.t * 12 * Math.sign(h.vx || 1));
+          ctx.translate(0, ry);
+        }
         if (h.state === 'grumpy') sy = 0.7;
         if (h.state === 'sneeze') sy = h.t < 0.5 ? 1 + h.t * 0.5 : 0.85;
         if (h.state === 'drag') sy = 1.15;
         ctx.scale(1 / Math.sqrt(sy), sy);
-        if (look.img && look.img.complete && look.img.naturalWidth) {
+        if (look.frame) {
+          drawMini(ctx, h, 2 * ry);
+        } else if (look.img && look.img.complete && look.img.naturalWidth) {
           const k = look.img.naturalHeight / look.img.naturalWidth;
           ctx.drawImage(look.img, -r, -2 * r * k, 2 * r, 2 * r * k);
         } else {
@@ -248,9 +289,9 @@
           ctx.globalAlpha = 1;
           eyes(ctx, h, r, time);
         }
-        if (h.carry) world.drawPlate(ctx, 0, -2 * r - 2, 0.7, h.carry.full);
+        if (h.carry) world.drawPlate(ctx, 0, -2 * ry - 2, 0.7, h.carry.full);
         ctx.restore();
-        if (h.state === 'aim') world.drawSlingshot(h.x, h.y - r, world.mouse.x, world.mouse.y);
+        if (h.state === 'aim') world.drawSlingshot(h.x, h.y - ry, world.mouse.x, world.mouse.y);
       }
     }
 
@@ -282,7 +323,8 @@
     function at(x, y) {
       for (let i = list.length - 1; i >= 0; i--) {
         const h = list[i]; const r = radius(h);
-        if (h.state !== 'return' && Math.hypot(x - h.x, y - (h.y - r)) < r + 3) return h;
+        const ry = halfHeight(h);
+        if (h.state !== 'return' && Math.hypot((x - h.x) / (r + 3), (y - h.y + ry) / (ry + 3)) < 1) return h;
       }
       return null;
     }
@@ -291,14 +333,14 @@
       h.on = null; h.carry = null;
       grabbed = h; h.spin = false; setState(h, 'drag'); world.sound('lift');
     }
-    function dragTo(h, x, y) { h.x = x; h.y = y + radius(h); }
+    function dragTo(h, x, y) { h.x = x; h.y = y + halfHeight(h); }
     function release(h, vx, vy) {
       grabbed = null;
       const gentle = Math.hypot(vx, vy) < 300;
       if (gentle) {
         // merge with a helper it's dropped onto, side by side
         const r = radius(h);
-        const other = list.find((o) => o !== h && isFree(o) && Math.abs(o.x - h.x) < r + radius(o) * 0.6 && Math.abs(o.y - h.y) < r * 2);
+        const other = list.find((o) => o !== h && isFree(o) && Math.abs(o.x - h.x) < r + radius(o) * 0.6 && Math.abs(o.y - h.y) < halfHeight(h) * 2);
         if (other && other.level + h.level <= MAX && !list.some((o) => o.on && o.on.id === other.id)) {
           other.level += h.level; h.gone = true; list = list.filter((o) => !o.gone);
           setState(other, 'air'); other.vy = -300; world.sound('morph');
@@ -319,7 +361,7 @@
         if (h.state === 'stacked') { h.on = null; }
         h.vy = -330; h.vx = 0; setState(h, 'air');
         world.sound('helper');
-        world.floatText('♪', h.x, h.y - radius(h) * 2 - 6);
+        world.floatText('♪', h.x, h.y - halfHeight(h) * 2 - 6);
       }
     }
     function burst(h) {
@@ -340,7 +382,7 @@
 
     function aim(h) { setState(h, 'aim'); }
     function fire(h) {
-      const r = radius(h);
+      const r = halfHeight(h);
       const dx = h.x - world.mouse.x; const dy = (h.y - r) - world.mouse.y;
       h.vx = Math.max(-2600, Math.min(2600, dx * 9)); h.vy = Math.max(-2600, Math.min(2600, dy * 9));
       h.spin = true; setState(h, 'air'); world.sound('whee');

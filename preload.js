@@ -6,6 +6,8 @@ contextBridge.exposeInMainWorld('desk', {
   onInfo: (cb) => ipcRenderer.on('pet:info', (_e, info) => cb(info)),
   onSettings: (cb) => ipcRenderer.on('pet:settings', (_e, s) => cb(s)),
   onWindows: (cb) => ipcRenderer.on('pet:windows', (_e, w) => cb(w)),
+  onTap: (cb) => ipcRenderer.on('pet:tap', () => cb()),
+  setTyping: mode => ipcRenderer.send('pet:typing', mode),
   onUserIdle: (cb) => ipcRenderer.on('pet:user-idle', (_e, secs) => cb(secs)),
   onCommand: (cb) => ipcRenderer.on('pet:command', (_e, name, arg) => cb(name, arg)),
   onClouds: (cb) => ipcRenderer.on('pet:clouds', (_e, c) => cb(c)),

@@ -1,6 +1,7 @@
 {
   "name": "Girl",
   "type": "image",
+  "activityRig": true,
   "image": "girl.png",
   "anchor": {
     "x": 494,

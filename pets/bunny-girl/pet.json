@@ -1,6 +1,7 @@
 {
   "name": "Bunny Girl",
   "type": "image",
+  "activityRig": true,
   "image": "bunny-girl.png",
   "anchor": {
     "x": 612,

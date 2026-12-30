@@ -27,6 +27,20 @@
       for (const [k, f] of Object.entries(map || {})) { const i = new Image(); i.src = baseUrl + f; imgs[k] = i; }
     },
 
+    shadow(ctx, x, y, width, altitude) {
+      const fade = Math.max(0, 1 - altitude / 175);
+      if (!fade || !width) return;
+      ctx.save();
+      ctx.translate(x,y-1);
+      ctx.scale(width*(1.2-0.2*fade), Math.max(2,width*0.17));
+      const g = ctx.createRadialGradient(0,0,0,0,0,1);
+      g.addColorStop(0, 'rgba(63,34,28,' + 0.32*fade + ')');
+      g.addColorStop(1, 'rgba(63,34,28,0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(-1,-1,2,2);
+      ctx.restore();
+    },
+
     // k: 0 = hidden in the floor, 1 = fully up
     cushion(ctx, x, floor, w, k) {
       if (k <= 0) return;
@@ -103,7 +117,7 @@
         for (let r = 0; r < rows; r++) {
           for (let c = 0; c < cols; c++) {
             const i = r * cols + c;
-            ctx.fillStyle = lit.includes(i) ? '#8FD3B6' : '#FFFFFF';
+            ctx.fillStyle = lit.includes(i) ? '#FF9D73' : r === 0 ? '#FFDDC7' : '#FFFCF6';
             rounded(ctx, x - w / 2 + 4 * s + c * kw + 1, y - h + 4 * s + r * kh + 1, kw - 2, kh - 2, 2);
             ctx.fill(); ctx.lineWidth = 1; ctx.stroke();
           }

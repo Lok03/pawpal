@@ -8,6 +8,22 @@ let ownPid = Int(CommandLine.arguments.dropFirst().first ?? "0") ?? 0
 var last = ""
 setvbuf(stdout, nil, _IOLBF, 0)
 
+// Separate, opt-in mode. Query only the aggregate event counter. No event tap,
+// key codes, characters, application names or timestamps leave this process.
+if CommandLine.arguments.contains("--rhythm") {
+    func count() -> UInt32 {
+        CGEventSource.counterForEventType(.combinedSessionState, eventType: .keyDown)
+    }
+    var previous = count()
+    while getppid() == ownPid {
+        usleep(33_333)
+        let current = count()
+        if current != previous { print("tap") }
+        previous = current
+    }
+    exit(0)
+}
+
 while true {
     let opts: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
     var out: [[String: Int]] = []
