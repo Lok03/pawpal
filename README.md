@@ -28,6 +28,26 @@ npm run build-app
 This installs **Desk Pet** in Applications. The app holds its own copy of the pet, so
 quit it and run this again after changing code or pictures here.
 
+## Companions and activities
+
+Right-click Girl or Bunny Girl to try the new actions.
+
+- **Helpers** opens group play. Try Follow me, Group hug, Hold hands, Hide & seek, Chase, Piggyback or Dance. Right-click a helper to see its personality or roll it up for eight seconds. Set six helpers to see all six personalities.
+- **More → Little house** opens the room. Click the basket, TV, table, computer, toy box or sofa for sleep, dancing, dinner, the keyboard, a chase or a hug. Choose **More → Pack up** to close it.
+- **Actions → Read a book** lets Bunny Girl and Girl turn pages. Both also pick from singing, dancing, reading and short naps in random order while idle. Adjust **How lively** to change the frequency or set it to zero to disable these routines. **Sound effects** enables gentle snores. With typing linked, a tap interrupts a spontaneous nap. Manual sleep lasts until you wake her.
+- **Actions → Choose food** offers a carrot, ramen, burger, bubble tea, cake, watermelon or a cookie. Bunny Girl loves carrots and Girl loves cake. A helper delivers it when available. Grab the pet to interrupt the meal.
+- **Settings → Type along with me** follows the Mac's aggregate key-down counter, sampled about 30 times per second. No characters or key identities are collected. Lit keys are decorative. Choose Off to stop sampling or Keep keyboard out to leave the keyboard on screen.
+- **Settings → Dance with audio** is optional. It checks whether the default Mac audio output is running for several seconds. Videos and calls can also trigger a dance. It does not record sound. Quiet mode pauses both Mac activity helpers.
+- **Settings → Friendship** tracks hearts locally. Click, pet, play and share meals to earn them. The crown unlocks at 30. Auto adds a nightcap between 11 pm and 6 am. Accessories appear during idle, typing, meals and singing.
+- **Actions** includes Go fishing, Clean screen, Paper plane, Climb and Peekaboo. Climb needs a visible window within reach. Try Peekaboo after landing on a window. Fishing draws a line to the cursor and leaves the real cursor under your control.
+- **Helpers** adds Tower, Ear slide, Football and Nap pile. Try three to six helpers. An intentional activity takes precedence over an automatic hug.
+- **More → Pocket** holds up to 12 temporary file shortcuts. Drop files on Pocket or the pet. Show in Finder reveals the original. The shortcuts disappear when Desk Pet quits.
+- Pocket's optional clipboard history keeps up to eight short text items in memory. It starts off and clears when disabled or when Pocket closes. Avoid enabling it when copying secrets. Screen sketch takes a screenshot only when requested and supports pen strokes, undo and copying the result. macOS may require Screen Recording access.
+- Select a weather condition manually in Pocket with the Auto accessory. No location or online weather service is used. Visit switches displays directly. Automatic exploration is optional. Power changes can trigger short reactions.
+- A focus timer in **More → Notes** shows progress above the pet. Finishing it triggers a celebration outside Quiet mode.
+- The Mac typing helper uses aggregate activity only. Repeated Backspace reactions are limited to Desk Pet's own text fields. A longer typing session ends in a stretch. Twenty minutes of active typing can trigger a coffee break suggestion.
+- Friendship and the last visit persist locally. Short reactions to throws and petting reset between sessions.
+
 ## Playing with it
 
 | Do this | It does this |
@@ -73,6 +93,12 @@ She hides by herself when a full-screen app or video is in front.
 does nothing by herself. Your reminders still show. It ends when she restarts.
 
 **Bedtime** (Settings): she says good night, then stops water and stretch reminders until 5:00.
+
+**Calendar** (right-click → More → Calendar)
+
+- Pick a day and choose **Add entry**. Leave the time blank for a dated note. Add a future time for a task with a reminder. The default is 15 minutes early and again at the scheduled time.
+- **Timeline** lists open tasks including overdue ones, plus notes from today onward. Click an entry to edit or delete it. Check it off to stop future alerts.
+- Keep Desk Pet running and visible to see reminders. Missed alerts appear when she returns. Dates use the Mac’s local clock. Entries are stored in the local Desk Pet state file and are independent of Apple and Google Calendar.
 
 **Notes**:
 - Up to 6 alarms. Type them naturally: `10m tea`, `15:00 meeting`, `every day 9:00 vitamins`, `每天 17:00 接放学`, `3pm call`, `明天下午3点 开会`, `半小时后 休息`.
@@ -141,4 +167,5 @@ After editing, choose **Reload pet files** in the tray menu.
 - `tools/make-demo-sprites.js` - regenerates the demo art and tray icons
 - `npm run test-time` - automated check of how typed reminders are understood
 - `npm test` - automated check of forms, sitting on windows, edge peeking and the menu
+- `npm run test-pocket`, `npm run test-companions`, `npm run test-calendar` - quick checks that need no window
 - `npm run test-new` - automated check of helpers, poses, ball, menu, notes and panels
