@@ -8,6 +8,8 @@ contextBridge.exposeInMainWorld('desk', {
   onWindows: (cb) => ipcRenderer.on('pet:windows', (_e, w) => cb(w)),
   onUserIdle: (cb) => ipcRenderer.on('pet:user-idle', (_e, secs) => cb(secs)),
   onCommand: (cb) => ipcRenderer.on('pet:command', (_e, name, arg) => cb(name, arg)),
+  onClouds: (cb) => ipcRenderer.on('pet:clouds', (_e, c) => cb(c)),
+  openPanel: (name) => ipcRenderer.send('panel:open', name),
   setCapture: (on) => ipcRenderer.send('pet:capture', on),
   saveX: (x) => ipcRenderer.send('pet:save-x', x),
   openMenu: (ctx) => ipcRenderer.send('pet:menu', ctx),

@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'">
+  <title>Desk Pet Settings</title>
+  <link rel="stylesheet" href="panel.css">
+</head>
+<body>
+  <h1>Settings</h1>
+
+  <h2>Pet</h2>
+  <div class="card">
+    <div class="row"><label for="pet">Character</label><select id="pet"></select></div>
+    <div class="row"><label for="scale">Size</label><input id="scale" type="range" min="40" max="250" step="5"><span class="val" id="scaleV"></span></div>
+    <div class="row"><label for="helpers">Little helpers<div class="hint">Small friends that hop around her (0–12)</div></label><input id="helpers" type="range" min="0" max="12" step="1"><span class="val" id="helpersV"></span></div>
+  </div>
+
+  <h2>Behaviour</h2>
+  <div class="card">
+    <div class="row"><label for="activity">How lively<div class="hint">Calm ←→ always up to something</div></label><input id="activity" type="range" min="0" max="100" step="5"><span class="val" id="activityV"></span></div>
+    <div class="row"><label for="stayPut">Stay put (no wandering or jumping)</label><input id="stayPut" type="checkbox"></div>
+    <div class="row"><label for="windowJumps">Jump onto windows</label>
+      <select id="windowJumps"><option value="off">Off</option><option value="rarely">Rarely</option><option value="sometimes">Sometimes</option><option value="often">Often</option></select></div>
+    <div class="row"><label for="sleepWhenAway">Nap when I leave the computer</label><input id="sleepWhenAway" type="checkbox"></div>
+    <div class="row"><label for="typeAlong">Type along with me<div class="hint">Gets out a little keyboard</div></label>
+      <select id="typeAlong"><option value="off">Off</option><option value="active">While I'm busy</option><option value="always">Always</option></select></div>
+  </div>
+
+  <h2>Sound</h2>
+  <div class="card">
+    <div class="row"><label for="soundOn">Sound effects</label><input id="soundOn" type="checkbox"></div>
+    <div class="row"><label for="volume">Volume</label><input id="volume" type="range" min="0" max="100" step="5"><span class="val" id="volumeV"></span><button id="test">Test</button></div>
+  </div>
+
+  <h2>Reminders</h2>
+  <div class="card">
+    <div class="row"><label for="r-water">Drink water (every 45 min)</label><input id="r-water" type="checkbox"></div>
+    <div class="row"><label for="r-stretch">Stand up and stretch (every hour)</label><input id="r-stretch" type="checkbox"></div>
+    <div class="row"><label for="r-meals">Meal times (12:00 and 18:30)<div class="hint">A helper brings her a plate</div></label><input id="r-meals" type="checkbox"></div>
+    <div class="row"><label for="offWork">End of my workday<div class="hint">Countdown cloud in the last hour</div></label><input id="offWork" type="time"><button id="offWorkClear" class="icon" title="Turn off">✕</button></div>
+  </div>
+
+  <h2>Screen</h2>
+  <div class="card">
+    <div class="row"><label for="showInFullscreen">Show over full-screen apps and videos</label><input id="showInFullscreen" type="checkbox"></div>
+    <div class="row"><label for="openAtLogin">Start when I log in</label><input id="openAtLogin" type="checkbox"></div>
+  </div>
+  <script src="settings.js"></script>
+</body>
+</html>

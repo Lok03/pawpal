@@ -53,6 +53,19 @@ pet to sleep, start at login, or quit. **Cmd/Ctrl + Alt + P** hides or shows the
 
 She hides by herself when a full-screen app or video is in front.
 
+**Notes**:
+- Up to 3 alarms. Type them naturally: `10m tea`, `15:00 meeting`, `3pm call`, `明天下午3点 开会`.
+- Up to 3 to-dos. Pin one to show it in a little cloud above her head.
+- A focus timer with a countdown cloud.
+- An end-of-workday countdown (Settings) in the last hour.
+
+**Find files** (**Cmd/Ctrl + Alt + F**): searches file names in Desktop, Documents, Downloads,
+Pictures, Movies and Music, and shows recent files by day. It runs on your computer only;
+nothing is uploaded. The first time, macOS asks whether Desk Pet may read those folders.
+
+**Settings**: character, size, number of helpers, how lively she is, window jumping, napping,
+type along, sounds, reminders, full-screen apps, and starting at login.
+
 ### Forms
 
 Add `"forms": ["bunny-girl", "girl"]` to each pet's `pet.json` to link pets as
@@ -97,6 +110,9 @@ After editing, choose **Reload pet files** in the tray menu.
 - `renderer/helpers.js` - the little helpers
 - `renderer/radial.js` - the right-click menu
 - `renderer/props.js`, `renderer/sound.js` - cushion, plate, mic, wings and so on; sound effects
+- `renderer/panels/` + `panel-preload.js` - Settings, Notes and Find files windows
+- `lib/parse-time.js` - understands "10m tea", "3pm", "明天下午3点"; `lib/finder.js` - local file index
 - `helper/windows.swift` → `bin/windows-helper` - tells the pet where other windows are (Mac only). It reads only window positions, never titles or content
 - `tools/make-demo-sprites.js` - regenerates the demo art and tray icons
 - `npm test` - automated check of forms, sitting on windows, edge peeking and the menu
+- `npm run test-new` - automated check of helpers, poses, ball, menu, notes and panels

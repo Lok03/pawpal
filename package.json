@@ -9,6 +9,7 @@
     "make-demo": "node tools/make-demo-sprites.js",
     "build-helper": "mkdir -p bin && swiftc -O helper/windows.swift -o bin/windows-helper",
     "test": "DESKPET_SNAPSHOT=/tmp/desk-pet-test DESKPET_TEST=tools/test-features.js electron .",
+    "test-new": "DESKPET_SNAPSHOT=/tmp/desk-pet-test DESKPET_TEST=tools/test-new.js electron .",
     "check-art": "electron tools/check-art.js"
   },
   "devDependencies": {

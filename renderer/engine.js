@@ -11,8 +11,8 @@
       savedX: null, scale: 1, settings: { windowJumps: 'sometimes', reminders: {}, helpers: 3, activity: 50, sound: {} },
     }),
     getWindows: async () => [],
-    onInfo() {}, onSettings() {}, onWindows() {}, onUserIdle() {}, onCommand() {},
-    setCapture() {}, saveX() {}, openMenu() {}, switchPet() {}, setScale() {},
+    onInfo() {}, onSettings() {}, onWindows() {}, onUserIdle() {}, onCommand() {}, onClouds() {},
+    setCapture() {}, saveX() {}, openMenu() {}, switchPet() {}, setScale() {}, openPanel() {},
   };
 
   const GRAVITY = 2600;          // px/s^2
@@ -32,6 +32,7 @@
   let scale = 1;
   let settings = { windowJumps: 'sometimes', reminders: {}, helpers: 3, activity: 50, sound: {} };
   let perches = [];   // visible top edges of other windows: { id, x, y, segs: [[x1, x2]] }
+  let clouds = [];    // little clouds above the head: pinned to-dos, countdowns
   let userIdle = 0;   // seconds since the user last used mouse/keyboard
   let busyFor = 0;    // seconds the user has been continuously active
 
@@ -134,6 +135,7 @@
   desk.onInfo(applyInfo);
   desk.onSettings((s) => { scale = s.scale; applySettings(s.settings); });
   desk.onWindows((w) => { perches = w || []; });
+  desk.onClouds((c) => { clouds = c || []; });
   desk.onUserIdle((secs) => {
     const wasAway = userIdle >= AWAY_SECONDS;
     userIdle = secs;
@@ -179,6 +181,8 @@
         helpers.recallAll(); helpers.setTarget(0);
         setTimeout(() => helpers.setTarget(settings.helpers ?? 3), 30000); // they come back out later
         break;
+      case 'alarm': remind(arg || 'Time!'); break;
+      case 'found': if (pet.state === 'sleep') wake(); if (canAct()) setState('happy'); say(arg || 'Here you go!'); break;
       case 'type': typing.forced = !typing.forced; break;
       default: break;
     }
@@ -828,6 +832,8 @@
         { icon: '↩️', label: 'Call all back', disabled: helpers.count() === 0, action: () => runAction('helpersBack') },
       ],
     });
+    items.push({ icon: '📝', label: 'Notes', action: () => desk.openPanel('notes') });
+    items.push({ icon: '🔍', label: 'Find files', action: () => { desk.openPanel('finder'); runAction('found', 'Let me look~'); } });
     items.push({ icon: '⋯', label: 'More', action: () => desk.openMenu({ state: pet.state, onWindow: !!pet.perch, canJumpUp: !!findJumpTarget() }) });
     return items;
   }
@@ -960,12 +966,16 @@
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     drawPuffs(dt);
     drawFloats(dt);
+    // pinned to-dos and countdowns float above the head
+    if (pet.state !== 'peek' && pet.state !== 'edgewalk') {
+      clouds.forEach((c, i) => Props.cloud(ctx, pet.x, pet.y - petH() - 46 - i * 30, c.text));
+    }
     if (hand && press && press.hand) Props.hand(ctx, mouse.x, mouse.y, true);
     else if (hand && nearPet(mouse.x, mouse.y, 30)) Props.hand(ctx, mouse.x, mouse.y, false);
 
-    // the speech bubble follows the pet's head
+    // the speech bubble follows the pet's head (above any clouds)
     bubble.style.left = `${headX}px`;
-    bubble.style.top = `${headY - 14 - 30 * scale}px`;
+    bubble.style.top = `${headY - 14 - 30 * scale - clouds.length * 30}px`;
     if (bubbleTimer > 0) { bubbleTimer -= dt; if (bubbleTimer <= 0) bubble.classList.remove('show'); }
 
     refreshHover();
@@ -1004,7 +1014,7 @@
     helpers: () => helpers.list().map((h) => ({ id: h.id, state: h.state, x: Math.round(h.x), y: Math.round(h.y), level: h.level, on: h.on, carry: !!h.carry })),
     helperApi: helpers,
     menu: () => petMenuItems().map((i) => (i.sub ? `${i.label} ▸ [${i.sub.map((s) => s.label).join(', ')}]` : i.label)),
-    state: () => ({ state: pet.state, x: Math.round(pet.x), y: Math.round(pet.y), ball: pet.ball, meal: pet.meal && pet.meal.phase, hand: !!hand, cushion: +cushionK.toFixed(2) }),
+    state: () => ({ state: pet.state, x: Math.round(pet.x), y: Math.round(pet.y), ball: pet.ball, meal: pet.meal && pet.meal.phase, hand: !!hand, cushion: +cushionK.toFixed(2), clouds: clouds.length }),
   };
 
   requestAnimationFrame(frame);

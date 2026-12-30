@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'">
+  <title>Notes</title>
+  <link rel="stylesheet" href="panel.css">
+  <style>
+    .list .row { padding: 8px 0; }
+    .when { font-variant-numeric: tabular-nums; color: var(--accent); font-weight: 600; min-width: 64px; }
+    .done .grow { text-decoration: line-through; color: var(--soft); }
+    .pin.on { color: var(--accent); }
+    .focus { display: flex; align-items: center; gap: 10px; }
+    .big { font-size: 26px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  </style>
+</head>
+<body>
+  <h1>Notes</h1>
+
+  <h2>Alarms <span class="hint" id="alarmCount"></span></h2>
+  <div class="card">
+    <div class="row"><input id="alarmText" type="text" placeholder='e.g. "10m tea", "15:00 meeting", "明天下午3点 开会"'><button class="primary" id="alarmAdd">Add</button></div>
+    <div class="row chips" id="presets">
+      <span class="hint">In</span>
+      <button data-m="3">3 min</button><button data-m="15">15 min</button><button data-m="25">25 min</button><button data-m="45">45 min</button>
+    </div>
+    <div class="list" id="alarms"></div>
+  </div>
+  <div class="err" id="alarmErr"></div>
+
+  <h2>To-dos <span class="hint" id="todoCount"></span></h2>
+  <div class="card">
+    <div class="row"><input id="todoText" type="text" placeholder="Something to do today"><button class="primary" id="todoAdd">Add</button></div>
+    <div class="list" id="todos"></div>
+  </div>
+  <div class="err" id="todoErr"></div>
+  <div class="hint">📌 Pin a to-do to show it in a little cloud above her head.</div>
+
+  <h2>Focus timer</h2>
+  <div class="card">
+    <div class="row focus" id="focusIdle">
+      <input id="focusLabel" type="text" placeholder="What are you focusing on?" style="flex:1">
+      <button data-f="25">25 min</button><button data-f="45">45 min</button>
+    </div>
+    <div class="row focus" id="focusRun" hidden>
+      <div class="grow"><div class="big" id="focusLeft"></div><div class="hint" id="focusWhat"></div></div>
+      <button id="focusStop">Stop</button>
+    </div>
+  </div>
+  <script src="notes.js"></script>
+</body>
+</html>

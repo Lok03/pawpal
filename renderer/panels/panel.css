@@ -1,0 +1,26 @@
+:root { --ink: #3B2A1E; --soft: #8A7462; --paper: #FFF8EE; --card: #FFFFFF; --line: #EADBC8; --accent: #E8865A; --accent-soft: #FFE9D9; }
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--paper); color: var(--ink); font: 14px/1.45 -apple-system, "PingFang SC", "Microsoft YaHei UI", sans-serif; }
+body { padding: 18px 18px 28px; }
+h1 { font-size: 20px; margin: 0 0 14px; }
+h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--soft); margin: 22px 0 8px; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 4px 14px; }
+.row { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--line); min-height: 44px; }
+.row:last-child { border-bottom: 0; }
+.row > label, .row > .grow { flex: 1; }
+.hint { color: var(--soft); font-size: 12px; }
+input[type=text], input[type=time], select { font: inherit; color: inherit; border: 1px solid var(--line); border-radius: 8px; padding: 6px 9px; background: #fff; }
+input[type=text] { width: 100%; }
+input[type=text]:focus, input[type=time]:focus, select:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+input[type=range] { accent-color: var(--accent); width: 150px; }
+input[type=checkbox] { accent-color: var(--accent); width: 18px; height: 18px; }
+button { font: inherit; color: var(--ink); background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px; cursor: pointer; }
+button:hover { background: var(--accent-soft); }
+button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+button.primary:hover { filter: brightness(.95); }
+button.icon { border: 0; background: transparent; padding: 4px 6px; color: var(--soft); }
+button.icon:hover { color: var(--ink); background: var(--accent-soft); }
+.chips { display: flex; gap: 6px; flex-wrap: wrap; }
+.err { color: #C0392B; font-size: 12px; min-height: 16px; margin-top: 4px; }
+.empty { color: var(--soft); padding: 12px 0; text-align: center; }
+.val { min-width: 38px; text-align: right; color: var(--soft); font-variant-numeric: tabular-nums; }

@@ -3,16 +3,21 @@
 // pass through it everywhere except on the pet itself (the page decides that
 // pixel by pixel and tells us via 'pet:capture').
 const {
-  app, BrowserWindow, Tray, Menu, screen, globalShortcut, ipcMain, nativeImage, shell, powerMonitor,
+  app, BrowserWindow, Tray, Menu, screen, globalShortcut, ipcMain, nativeImage, shell, powerMonitor, clipboard,
 } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { spawn } = require('child_process');
 const { pathToFileURL } = require('url');
+const { parseTime } = require('./lib/parse-time');
+const finder = require('./lib/finder');
 
 const PETS_DIR = path.join(__dirname, 'pets');
 const STATE_FILE = path.join(app.getPath('userData'), 'state.json');
 const HIDE_SHORTCUT = 'CommandOrControl+Alt+P';
+const FIND_SHORTCUT = 'CommandOrControl+Alt+F';
+const MAX_ALARMS = 3;
+const MAX_TODOS = 3;
 
 const DEFAULT_SETTINGS = {
   stayPut: false,           // no wandering, no jumping onto windows by itself
@@ -24,9 +29,10 @@ const DEFAULT_SETTINGS = {
   sound: { on: false, volume: 0.5 },
   typeAlong: 'off',         // off | active (while you type) | always
   showInFullscreen: false,  // stay visible over full-screen apps and videos
+  offWork: '',              // "18:00": countdown cloud in the last hour of the day
 };
 
-let state = { pet: 'mochi', x: null, scale: 1, settings: {} };
+let state = { pet: 'mochi', x: null, scale: 1, settings: {}, notes: {} };
 try { Object.assign(state, JSON.parse(fs.readFileSync(STATE_FILE, 'utf8'))); } catch {}
 state.settings = {
   ...DEFAULT_SETTINGS,
@@ -34,6 +40,7 @@ state.settings = {
   reminders: { ...DEFAULT_SETTINGS.reminders, ...(state.settings || {}).reminders },
   sound: { ...DEFAULT_SETTINGS.sound, ...(state.settings || {}).sound },
 };
+state.notes = { alarms: [], todos: [], focus: null, ...state.notes };
 function saveState() {
   try { fs.writeFileSync(STATE_FILE, JSON.stringify(state, null, 2)); } catch {}
 }
@@ -43,6 +50,7 @@ let tray = null;
 let lastWindows = [];
 let userHidden = false;       // hidden from the menu / shortcut
 let fullscreenHidden = false; // hidden because a full-screen app is in front
+const panels = {};            // settings / notes / finder windows
 
 /* ---------- pets ---------- */
 function listPets() {
@@ -98,7 +106,7 @@ function send(channel, ...args) {
   if (win && !win.isDestroyed()) win.webContents.send(channel, ...args);
 }
 function sendInfo() { send('pet:info', petInfo()); }
-function sendSettings() { send('pet:settings', { settings: state.settings, scale: state.scale }); }
+function sendSettings() { send('pet:settings', { settings: state.settings, scale: state.scale }); sendPanels(); }
 function command(name, arg) { send('pet:command', name, arg); }
 
 /* ---------- other apps' windows (so the pet can sit on them) ---------- */
@@ -219,7 +227,7 @@ function selfTest(outDir) {
     await wait(1500);
     if (process.env.DESKPET_TEST) {
       const steps = require(path.resolve(process.env.DESKPET_TEST));
-      await steps({ win, wait, shot, command, switchPet, state, buildPetMenu });
+      await steps({ win, wait, shot, command, switchPet, state, buildPetMenu, openPanel, panels, ipcMain, parseTime });
     } else {
       const original = state.pet;
       for (const p of listPets()) {
@@ -285,10 +293,6 @@ function settingsMenu() {
       click: (i) => setSetting('sleepWhenAway', i.checked),
     },
     {
-      label: 'Sound effects', type: 'checkbox', checked: s.sound.on,
-      click: (i) => setSetting('sound', { ...s.sound, on: i.checked }),
-    },
-    {
       label: 'Reminders',
       submenu: [
         { label: 'Drink water (every 45 min)', type: 'checkbox', checked: s.reminders.water, click: (i) => setReminder('water', i.checked) },
@@ -296,6 +300,14 @@ function settingsMenu() {
         { label: 'Meal times (12:00 and 18:30)', type: 'checkbox', checked: s.reminders.meals, click: (i) => setReminder('meals', i.checked) },
       ],
     },
+  ];
+}
+
+function panelItems() {
+  return [
+    { label: 'Notes, alarms and to-dos…', click: () => openPanel('notes') },
+    { label: 'Find files…', accelerator: FIND_SHORTCUT, click: () => openPanel('finder') },
+    { label: 'Settings…', click: () => openPanel('settings') },
   ];
 }
 
@@ -335,7 +347,7 @@ function buildPetMenu(ctx) {
       { label: 'Pet her (middle-click)', click: () => command('hand') },
     ],
   });
-  items.push({ type: 'separator' }, ...settingsMenu(), { type: 'separator' }, petMenu());
+  items.push({ type: 'separator' }, ...panelItems(), { type: 'separator' }, ...settingsMenu(), { type: 'separator' }, petMenu());
   items.push({ label: 'Hide pet', accelerator: HIDE_SHORTCUT, click: toggleVisible });
   items.push({ label: 'Quit', role: 'quit' });
   return Menu.buildFromTemplate(items);
@@ -363,6 +375,7 @@ function buildTray() {
     { label: 'Wake up', click: () => command('wake') },
     { type: 'separator' },
     petMenu(),
+    ...panelItems(),
     ...settingsMenu(),
     { type: 'separator' },
     { label: 'Open pets folder…', click: () => shell.openPath(PETS_DIR) },
@@ -378,6 +391,152 @@ function buildTray() {
   ]));
 }
 
+/* ---------- panel windows: settings, notes, find files ---------- */
+const PANEL_SIZE = { settings: [440, 620], notes: [400, 600], finder: [560, 600] };
+function openPanel(name) {
+  if (!PANEL_SIZE[name]) return;
+  const open = panels[name];
+  if (open && !open.isDestroyed()) { open.show(); open.focus(); return; }
+  const [width, height] = PANEL_SIZE[name];
+  const p = new BrowserWindow({
+    width, height, minWidth: 340, minHeight: 360, show: false,
+    title: { settings: 'Desk Pet Settings', notes: 'Notes', finder: 'Find files' }[name],
+    backgroundColor: '#FFF8EE',
+    webPreferences: { preload: path.join(__dirname, 'panel-preload.js') },
+  });
+  p.setMenuBarVisibility(false);
+  p.loadFile(path.join(__dirname, 'renderer', 'panels', `${name}.html`));
+  p.once('ready-to-show', () => { p.show(); if (process.platform === 'darwin') app.focus({ steal: true }); });
+  p.on('closed', () => { delete panels[name]; });
+  panels[name] = p;
+  if (name === 'finder') finder.build();
+}
+function panelState() {
+  return {
+    settings: state.settings, scale: state.scale, notes: state.notes, pet: state.pet, pets: listPets(),
+    openAtLogin: app.getLoginItemSettings().openAtLogin, now: Date.now(),
+    maxAlarms: MAX_ALARMS, maxTodos: MAX_TODOS,
+  };
+}
+function sendPanels() {
+  for (const p of Object.values(panels)) if (!p.isDestroyed()) p.webContents.send('panel:state', panelState());
+}
+
+/* ---------- notes: alarms, to-dos, focus timer, end of the day ---------- */
+const newId = () => Math.random().toString(36).slice(2, 9);
+function saveNotes() { saveState(); sendPanels(); updateClouds(); }
+
+function addAlarm(at, text) {
+  const { alarms } = state.notes;
+  if (alarms.length >= MAX_ALARMS) return { error: `Up to ${MAX_ALARMS} alarms. Remove one first.` };
+  if (!(at > Date.now())) return { error: 'That time has already passed.' };
+  const alarm = { id: newId(), at, text: (text || '').slice(0, 80) || 'Time!' };
+  alarms.push(alarm); alarms.sort((a, b) => a.at - b.at);
+  saveNotes();
+  return { alarm };
+}
+function fmtLeft(ms) {
+  const m = Math.max(0, Math.ceil(ms / 60e3));
+  if (m < 60) return `${m}m`;
+  return `${Math.floor(m / 60)}h${String(m % 60).padStart(2, '0')}`;
+}
+function fmtClock(ms) {
+  const s = Math.max(0, Math.ceil(ms / 1e3));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+
+let lastClouds = '';
+function updateClouds() {
+  const now = Date.now();
+  const clouds = [];
+  const n = state.notes;
+  if (n.focus) clouds.push({ kind: 'focus', text: `⏳ ${n.focus.label || 'Focus'} ${fmtClock(n.focus.until - now)}` });
+  const ow = /^(\d{1,2}):(\d{2})$/.exec(state.settings.offWork || '');
+  if (ow) {
+    const end = new Date(); end.setHours(Number(ow[1]), Number(ow[2]), 0, 0);
+    const left = end.getTime() - now;
+    if (left > 0 && left <= 60 * 60e3) clouds.push({ kind: 'offwork', text: `🏠 Home in ${fmtLeft(left)}` });
+  }
+  for (const t of n.todos) if (t.pinned && !t.done) clouds.push({ kind: 'todo', text: `☐ ${t.text}` });
+  const key = JSON.stringify(clouds);
+  if (key !== lastClouds) { lastClouds = key; send('pet:clouds', clouds.slice(0, 4)); }
+}
+
+let offWorkSaid = '';
+function tickNotes() {
+  const now = Date.now();
+  const n = state.notes;
+  const due = n.alarms.filter((a) => a.at <= now);
+  if (due.length) {
+    n.alarms = n.alarms.filter((a) => a.at > now);
+    due.forEach((a) => command('alarm', `⏰ ${a.text}`));
+    saveNotes();
+  }
+  if (n.focus && n.focus.until <= now) {
+    command('alarm', `✅ ${n.focus.label || 'Focus'} done! Take a break~`);
+    n.focus = null; saveNotes();
+  }
+  const ow = /^(\d{1,2}):(\d{2})$/.exec(state.settings.offWork || '');
+  if (ow) {
+    const d = new Date();
+    const key = d.toDateString();
+    if (d.getHours() === Number(ow[1]) && d.getMinutes() === Number(ow[2]) && offWorkSaid !== key) {
+      offWorkSaid = key; command('alarm', '🏠 Time to go home!');
+    }
+  }
+  updateClouds();
+}
+
+ipcMain.handle('panel:get', () => panelState());
+ipcMain.handle('panel:set', (_e, key, value) => {
+  if (key === 'scale') setScale(Number(value));
+  else if (key === 'pet') { if (listPets().includes(value)) switchPet(value); }
+  else if (key === 'openAtLogin') app.setLoginItemSettings({ openAtLogin: !!value });
+  else if (key.startsWith('reminders.')) setReminder(key.split('.')[1], !!value);
+  else if (key.startsWith('sound.')) { state.settings.sound[key.split('.')[1]] = value; saveState(); sendSettings(); }
+  else if (key === 'helpers') setSetting('helpers', Math.max(0, Math.min(12, Math.round(Number(value)))));
+  else if (key === 'activity') setSetting('activity', Math.max(0, Math.min(100, Number(value))));
+  else if (key === 'offWork') setSetting('offWork', /^\d{1,2}:\d{2}$/.test(value) ? value : '');
+  else if (key in DEFAULT_SETTINGS) setSetting(key, value);
+  sendPanels(); updateClouds();
+  return panelState();
+});
+ipcMain.handle('panel:test-sound', () => command('hello'));
+ipcMain.handle('notes:add-alarm', (_e, text) => {
+  const r = parseTime(String(text || ''));
+  if (!r) return { error: 'Add a time, e.g. "10m tea", "15:00 meeting", "3pm call", "明天下午3点 开会".' };
+  return addAlarm(r.at, r.text);
+});
+ipcMain.handle('notes:add-alarm-in', (_e, minutes, text) => addAlarm(Date.now() + Number(minutes) * 60e3, text));
+ipcMain.handle('notes:remove-alarm', (_e, id) => { state.notes.alarms = state.notes.alarms.filter((a) => a.id !== id); saveNotes(); });
+ipcMain.handle('notes:add-todo', (_e, text) => {
+  text = String(text || '').trim().slice(0, 60);
+  if (!text) return { error: 'Type a to-do first.' };
+  if (state.notes.todos.filter((t) => !t.done).length >= MAX_TODOS) return { error: `Up to ${MAX_TODOS} to-dos. Finish one first!` };
+  state.notes.todos.push({ id: newId(), text, done: false, pinned: false });
+  saveNotes();
+  return {};
+});
+ipcMain.handle('notes:toggle-todo', (_e, id, field) => {
+  const t = state.notes.todos.find((x) => x.id === id);
+  if (t && (field === 'done' || field === 'pinned')) {
+    t[field] = !t[field];
+    if (field === 'done' && t.done) { t.pinned = false; command('found', 'Well done! ♥'); }
+  }
+  saveNotes();
+});
+ipcMain.handle('notes:remove-todo', (_e, id) => { state.notes.todos = state.notes.todos.filter((t) => t.id !== id); saveNotes(); });
+ipcMain.handle('notes:focus', (_e, minutes, label) => {
+  state.notes.focus = minutes ? { until: Date.now() + Number(minutes) * 60e3, label: String(label || '').slice(0, 30) } : null;
+  saveNotes();
+});
+function insideRoots(p) { return typeof p === 'string' && finder.ROOTS.some((r) => p.startsWith(r + path.sep)); }
+ipcMain.handle('finder:search', (_e, q) => finder.search(String(q || '')));
+ipcMain.handle('finder:recent', () => finder.recent());
+ipcMain.handle('finder:open', (_e, p) => { if (insideRoots(p)) { shell.openPath(p); command('found', 'Here you go!'); } });
+ipcMain.handle('finder:reveal', (_e, p) => { if (insideRoots(p)) shell.showItemInFolder(p); });
+ipcMain.handle('finder:copy', (_e, p) => { if (insideRoots(p)) clipboard.writeText(p); });
+
 /* ---------- messages from the page ---------- */
 ipcMain.handle('pet:get-info', () => petInfo());
 ipcMain.handle('pet:get-windows', () => perches(lastWindows));
@@ -388,6 +547,7 @@ ipcMain.on('pet:save-x', (_e, x) => { state.x = Math.round(x); saveState(); });
 ipcMain.on('pet:menu', (_e, ctx) => showPetMenu(ctx || {}));
 ipcMain.on('pet:switch', (_e, name) => { if (listPets().includes(name)) switchPet(name); });
 ipcMain.on('pet:set-scale', (_e, s) => setScale(s));
+ipcMain.on('panel:open', (_e, name) => openPanel(name));
 
 /* ---------- app ---------- */
 if (!app.requestSingleInstanceLock()) {
@@ -403,8 +563,11 @@ if (!app.requestSingleInstanceLock()) {
     buildTray();
     startWindowHelper();
     globalShortcut.register(HIDE_SHORTCUT, toggleVisible);
+    globalShortcut.register(FIND_SHORTCUT, () => openPanel('finder'));
     // seconds since you last touched the mouse or keyboard
     setInterval(() => send('pet:user-idle', powerMonitor.getSystemIdleTime()), 1000);
+    setInterval(tickNotes, 1000);
+    win.webContents.on('did-finish-load', () => { lastClouds = ''; updateClouds(); });
   });
   app.on('will-quit', () => globalShortcut.unregisterAll());
   app.on('window-all-closed', () => app.quit());
