@@ -1,0 +1,44 @@
+{
+  "name": "Bunny Girl",
+  "type": "image",
+  "image": "bunny-girl.png",
+  "anchor": {
+    "x": 612,
+    "y": 1237
+  },
+  "anchors": {
+    "sleep": {
+      "x": 610,
+      "y": 1150
+    }
+  },
+  "faces": "right",
+  "artScale": 0.12,
+  "walkSpeed": 68,
+  "forms": [
+    "bunny-girl",
+    "girl"
+  ],
+  "images": {
+    "sleep": "sleep.png",
+    "drag": "drag.png",
+    "walk": "walk.png",
+    "happy": "happy.png",
+    "ball": "ball.png"
+  },
+  "ballSize": 64,
+  "lines": [
+    "Bun bun!",
+    "Hi!",
+    "Let's hop!",
+    "A little cuddle?",
+    "♥"
+  ],
+  "colors": {
+    "body": "#FFF3E2",
+    "outline": "#5A3B2A",
+    "blush": "#F7A8B0",
+    "helper": "#FFF3E2",
+    "ball": "#FFF3E2"
+  }
+}

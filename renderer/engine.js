@@ -5,12 +5,13 @@
   const desk = window.desk || { // lets the page open in a plain browser for testing
     getInfo: async () => ({
       pet: { name: 'mochi', def: { type: 'procedural', lines: ['Hi!'] }, baseUrl: '' },
+      forms: [],
       screen: { floor: window.innerHeight - 10, left: 0, right: window.innerWidth, top: 0 },
       savedX: null, scale: 1, settings: { windowJumps: 'sometimes', reminders: {}, activity: 50, sound: {} },
     }),
     getWindows: async () => [],
     onInfo() {}, onSettings() {}, onWindows() {}, onUserIdle() {}, onCommand() {},
-    setCapture() {}, saveX() {}, openMenu() {}, setScale() {},
+    setCapture() {}, saveX() {}, openMenu() {}, switchPet() {}, setScale() {},
   };
 
   const GRAVITY = 2600;          // px/s^2
@@ -131,6 +132,7 @@
         pet.y = info.screen.top + 120; pet.vx = 0; pet.vy = 0;
         setState('fall');
         break;
+      case 'morph': morph(arg); break;
       case 'lap': startLap(); break;
       case 'edgewalk': startEdgeWalk(); break;
       case 'jumpUp': { const t = findJumpTarget(); if (t) jumpTo(t); else say('No window to sit on'); break; }
@@ -217,7 +219,18 @@
     say('...huh?');
   }
 
-  /* ---------- ball ---------- */
+  /* ---------- forms and ball ---------- */
+  function morph(name) {
+    if (!name || BUSY.includes(pet.state) || pet.state === 'drag') return;
+    if (pet.state === 'sleep') wake();
+    puff();
+    desk.switchPet(name);
+  }
+  function nextForm() {
+    const forms = (info && info.forms) || [];
+    if (forms.length < 2) return null;
+    return forms[(forms.indexOf(info.pet.name) + 1) % forms.length];
+  }
   function curlUp() {
     if (pet.ball || BUSY.includes(pet.state) || pet.state === 'drag') return;
     if (pet.state === 'sleep') wake();
@@ -628,7 +641,9 @@
   function onDoubleClick() {
     if (pet.state === 'peek') { leavePeek(); return; }
     if (pet.ball) { uncurl(); return; }
-    setState('happy'); say('♪');
+    const next = nextForm();
+    if (next) morph(next);
+    else { setState('happy'); say('♪'); }
   }
   function handleClick() {
     if (pendingClick) { clearTimeout(pendingClick); pendingClick = null; onDoubleClick(); }

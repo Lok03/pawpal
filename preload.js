@@ -11,5 +11,6 @@ contextBridge.exposeInMainWorld('desk', {
   setCapture: (on) => ipcRenderer.send('pet:capture', on),
   saveX: (x) => ipcRenderer.send('pet:save-x', x),
   openMenu: (ctx) => ipcRenderer.send('pet:menu', ctx),
+  switchPet: (name) => ipcRenderer.send('pet:switch', name),
   setScale: (s) => ipcRenderer.send('pet:set-scale', s),
 });

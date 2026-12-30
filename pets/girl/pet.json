@@ -1,0 +1,44 @@
+{
+  "name": "Girl",
+  "type": "image",
+  "image": "girl.png",
+  "anchor": {
+    "x": 494,
+    "y": 1521
+  },
+  "anchors": {
+    "sleep": {
+      "x": 520,
+      "y": 1511
+    }
+  },
+  "faces": "right",
+  "artScale": 0.11,
+  "walkSpeed": 60,
+  "forms": [
+    "bunny-girl",
+    "girl"
+  ],
+  "images": {
+    "sleep": "sleep.png",
+    "drag": "drag.png",
+    "walk": "walk.png",
+    "happy": "happy.png",
+    "ball": "ball.png"
+  },
+  "ballSize": 64,
+  "lines": [
+    "Hello~",
+    "What are we doing today?",
+    "Don't work too hard!",
+    "Hehe",
+    "♥"
+  ],
+  "colors": {
+    "body": "#F2DCD2",
+    "outline": "#4A3128",
+    "blush": "#F2A7A0",
+    "helper": "#F2DCD2",
+    "ball": "#F2DCD2"
+  }
+}

@@ -55,6 +55,15 @@ function loadPet(name) {
   return { name, def, baseUrl: pathToFileURL(dir + path.sep).href };
 }
 
+// The forms a pet switches between with a double-click: the "forms" list in its
+// pet.json (other pet folder names), always including itself.
+function formsOf(pet) {
+  const all = listPets();
+  const forms = (pet.def.forms || []).filter((f) => all.includes(f));
+  if (forms.length && !forms.includes(pet.name)) forms.unshift(pet.name);
+  return forms;
+}
+
 /* ---------- screen ---------- */
 function screenInfo() {
   const d = screen.getPrimaryDisplay();
@@ -79,7 +88,7 @@ function petInfo() {
     pet = loadPet('mochi');
   }
   return {
-    pet, screen: screenInfo(), savedX: state.x, scale: state.scale, settings: state.settings,
+    pet, forms: formsOf(pet), screen: screenInfo(), savedX: state.x, scale: state.scale, settings: state.settings,
   };
 }
 
@@ -299,9 +308,12 @@ function petMenu() {
 
 // Right-click on the pet. ctx comes from the page: what the pet is doing now.
 function buildPetMenu(ctx) {
+  const { forms } = petInfo();
+  const nextForm = forms.length > 1 ? forms[(forms.indexOf(state.pet) + 1) % forms.length] : null;
   const items = [];
   if (ctx.state === 'sleep') items.push({ label: 'Wake up', click: () => command('wake') });
   if (ctx.state === 'peek') items.push({ label: 'Come out', click: () => command('unpeek') });
+  if (nextForm) items.push({ label: `Change into ${nextForm}   (double-click)`, click: () => command('morph', nextForm) });
   if (ctx.state !== 'sleep') items.push({ label: 'Sleep', click: () => command('sleep') });
   items.push({
     label: 'Actions',
@@ -371,6 +383,7 @@ ipcMain.on('pet:capture', (_e, capture) => {
 });
 ipcMain.on('pet:save-x', (_e, x) => { state.x = Math.round(x); saveState(); });
 ipcMain.on('pet:menu', (_e, ctx) => showPetMenu(ctx || {}));
+ipcMain.on('pet:switch', (_e, name) => { if (listPets().includes(name)) switchPet(name); });
 ipcMain.on('pet:set-scale', (_e, s) => setScale(s));
 
 /* ---------- app ---------- */

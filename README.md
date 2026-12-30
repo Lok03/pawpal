@@ -4,6 +4,10 @@ A desktop pet that lives on top of your screen.
 It walks around, can be picked up and thrown, and reacts when you click or rub it.
 Clicks anywhere else go straight through to your other apps.
 
+<p align="center">
+  <img src="assets/desk-pet-cartoon.png" width="260" alt="Cartoon desk pet character" />
+</p>
+
 ## Run it
 
 ```bash
@@ -20,6 +24,7 @@ pet to sleep, start at login, or quit. **Cmd/Ctrl + Alt + P** hides or shows the
 | Do this | It does this |
 |---|---|
 | Click | Hops happily and says something |
+| Double-click | Changes form (e.g. bunny ↔ girl), with a puff of smoke |
 | Rub the mouse back and forth over it | Gets happy ♥ |
 | Drag | Picks it up by the scruff; it swings as you move |
 | Throw (drag fast and let go) | Flies, bounces off screen edges, lands with a squash |
@@ -39,17 +44,24 @@ pet to sleep, start at login, or quit. **Cmd/Ctrl + Alt + P** hides or shows the
 
 She hides by herself when a full-screen app or video is in front.
 
+### Forms
+
+Add `"forms": ["bunny-girl", "girl"]` to each pet's `pet.json` to link pets as
+forms of one character. Double-click switches to the next one.
+
 ## Pets included
 
 - `mochi` - placeholder drawn in code (`"type": "procedural"`)
 - `pip` - sprite-sheet demo (`"type": "sprites"`)
 - `pip-still` - single-image demo (`"type": "image"`)
+- `bunny-girl` and `girl` - two forms of one character (`"type": "image"`)
 
 ## Adding your own pet
 
 Make a folder in `pets/` with your PNGs and a `pet.json`. Copy `pets/pip-still`
 (one picture) or `pets/pip` (full animation) and change it.
 See **[ART-GUIDE.md](ART-GUIDE.md)** for what images to make.
+`npm run check-art -- bunny-girl` checks a pet's pictures.
 
 `pet.json` fields:
 
@@ -76,3 +88,4 @@ After editing, choose **Reload pet files** in the tray menu.
 - `renderer/props.js`, `renderer/sound.js` - cushion, plate, mic, wings and so on; sound effects
 - `helper/windows.swift` → `bin/windows-helper` - tells the pet where other windows are (Mac only). It reads only window positions, never titles or content
 - `tools/make-demo-sprites.js` - regenerates the demo art and tray icons
+- `npm test` - automated check of forms, sitting on windows, edge peeking and the menu
