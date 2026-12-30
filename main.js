@@ -10,6 +10,7 @@ const fs = require('fs');
 const { spawn } = require('child_process');
 const { pathToFileURL } = require('url');
 const { parseTime } = require('./lib/parse-time');
+const calendar = require('./lib/calendar');
 const finder = require('./lib/finder');
 
 const PETS_DIR = path.join(__dirname, 'pets');
@@ -49,10 +50,15 @@ if (process.platform === 'darwin' && !state.settings.rhythmVersion) {
   if (state.settings.typeAlong === 'off') state.settings.typeAlong = 'active';
 }
 state.settings.quiet = false;
+state.calendar ??= [];
 state.notes = { alarms: [], todos: [], focus: null, ...state.notes };
 function saveState() {
   state.lastVisit=Date.now();
-  try { fs.writeFileSync(STATE_FILE, JSON.stringify(state, null, 2)); } catch {}
+  try {
+    fs.writeFileSync(STATE_FILE + '.tmp', JSON.stringify(state, null, 2), {mode:0o600});
+    fs.renameSync(STATE_FILE + '.tmp', STATE_FILE);
+    return true;
+  } catch { return false; }
 }
 
 let win = null;
@@ -255,6 +261,7 @@ function createWindow() {
   win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
   win.setIgnoreMouseEvents(true, { forward: true });
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
+  win.webContents.on('did-start-loading', () => { petReady = false; });
   win.once('ready-to-show', () => win.showInactive());
   win.webContents.on('console-message', (e) => {
     if (e.level === 'error' || e.level === 'warning') console.log(`[page] ${e.message}`);
@@ -365,6 +372,7 @@ function settingsMenu() {
 function panelItems() {
   return [
     { label: 'Pocket…', click: () => openPanel('pocket') },
+    { label: 'Calendar & timeline…', click: () => openPanel('calendar') },
     { label: 'Notes, alarms and to-dos…', click: () => openPanel('notes') },
     { label: 'Find files…', accelerator: FIND_SHORTCUT, click: () => openPanel('finder') },
     { label: 'Settings…', click: () => openPanel('settings') },
@@ -466,7 +474,7 @@ ipcMain.on('pet:correction',e=>{
 ipcMain.on('pet:explore',e=>{
   if(e.sender===win?.webContents && state.settings.explore && !state.settings.quiet && !state.settings.stayPut)visitNext();
 });
-const PANEL_SIZE = { pocket:[560,670], settings: [440, 620], notes: [400, 600], finder: [560, 600] };
+const PANEL_SIZE = { calendar:[820,640], pocket:[560,670], settings: [440, 620], notes: [400, 600], finder: [560, 600] };
 function openPanel(name) {
   if (!PANEL_SIZE[name]) return;
   const open = panels[name];
@@ -474,7 +482,7 @@ function openPanel(name) {
   const [width, height] = PANEL_SIZE[name];
   const p = new BrowserWindow({
     width, height, minWidth: 340, minHeight: 360, show: false,
-    title: { pocket:'Pocket', settings: 'Desk Pet Settings', notes: 'Notes', finder: 'Find files' }[name],
+    title: { calendar:'Calendar & timeline', pocket:'Pocket', settings: 'Desk Pet Settings', notes: 'Notes', finder: 'Find files' }[name],
     backgroundColor: '#FFF8EE',
     webPreferences: { preload: path.join(__dirname, 'panel-preload.js') },
   });
@@ -489,7 +497,7 @@ function panelState() {
   return {
     settings: state.settings, scale: state.scale, notes: state.notes, pet: state.pet, pets: listPets(),
     openAtLogin: app.getLoginItemSettings().openAtLogin, now: Date.now(),
-    maxAlarms: MAX_ALARMS, maxTodos: MAX_TODOS,
+    calendar: state.calendar, maxAlarms: MAX_ALARMS, maxTodos: MAX_TODOS,
   };
 }
 function sendPanels() {
@@ -523,6 +531,11 @@ let lastClouds = '';
 function updateClouds() {
   const now = Date.now();
   const clouds = [];
+  const upcoming = calendar.countdown(state.calendar, now);
+  if (upcoming) {
+    const title = Array.from(upcoming.title);
+    clouds.push({kind:'calendar', text:'📅 '+fmtLeft(calendar.at(upcoming)-now)+' · '+title.slice(0,20).join('')+(title.length>20?'…':'')});
+  }
   const n = state.notes;
   if (n.focus) clouds.push({ kind: 'focus', until:n.focus.until, duration:n.focus.duration, text: `⏳ ${n.focus.label || 'Focus'} ${fmtClock(n.focus.until - now)}` });
   const ow = /^(\d{1,2}):(\d{2})$/.exec(state.settings.offWork || '');
@@ -534,6 +547,30 @@ function updateClouds() {
   for (const t of n.todos) if (t.pinned && !t.done) clouds.push({ kind: 'todo', text: `☐ ${t.text}` });
   const key = JSON.stringify(clouds);
   if (key !== lastClouds) { lastClouds = key; send('pet:clouds', clouds.slice(0, 4)); }
+}
+
+ipcMain.handle('calendar:change', (e, action, input) => {
+  if (e.sender !== panels.calendar?.webContents) return {error:'Open Calendar first.'};
+  const previous = state.calendar;
+  try { state.calendar = calendar.change(previous, action, input); }
+  catch (err) { return {error:err.message}; }
+  if (!saveState()) {
+    state.calendar = previous;
+    return {error:'Could not save your calendar. Check available disk space.'};
+  }
+  sendPanels(); updateClouds();
+  return {};
+});
+let nextCalendarBubble = 0, petReady = false;
+ipcMain.on('pet:ready', e => { if (e.sender === win?.webContents) petReady = true; });
+function tickCalendar(now) {
+  if (!petReady || now < nextCalendarBubble || !win?.isVisible() || win.webContents.isLoading()) return;
+  const alert = calendar.nextAlert(state.calendar, now);
+  if (!alert) return;
+  command('alarm', alert.text);
+  alert.item[alert.flag] = true;
+  nextCalendarBubble = now + 10500;
+  saveState(); sendPanels();
 }
 
 const said = {}; // the day each once-a-day message was last said
@@ -562,6 +599,7 @@ function tickNotes() {
       said[key] = d.toDateString(); command('alarm', text);
     }
   }
+  tickCalendar(now);
   updateClouds();
 }
 

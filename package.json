@@ -12,6 +12,7 @@
     "test": "DESKPET_SNAPSHOT=/tmp/desk-pet-test DESKPET_TEST=tools/test-features.js electron .",
     "test-pocket": "node tools/test-pocket.js",
     "test-companions": "node tools/test-companions.js",
+    "test-calendar": "node tools/test-calendar.js",
     "test-time": "node tools/test-time.js",
     "test-new": "DESKPET_SNAPSHOT=/tmp/desk-pet-test DESKPET_TEST=tools/test-new.js electron .",
     "check-art": "electron tools/check-art.js"

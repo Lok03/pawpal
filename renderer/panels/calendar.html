@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'">
+  <title>Calendar &amp; timeline</title>
+  <link rel="stylesheet" href="panel.css">
+  <link rel="stylesheet" href="calendar.css">
+</head>
+<body>
+  <header><h1>Calendar</h1><button id="today">Today</button><button id="add" class="primary">＋ Add entry</button></header>
+  <main>
+    <aside>
+      <section class="card">
+        <header><strong id="month"></strong><button id="prev" aria-label="Previous month">‹</button><button id="next" aria-label="Next month">›</button></header>
+        <div id="grid"></div>
+        <div class="key"><span>Scheduled</span><span>Note</span><span>Done</span></div>
+      </section>
+      <section class="tip">
+        <span aria-hidden="true">🐰</span>
+        <div><strong id="soon"></strong><div id="detail"></div></div>
+      </section>
+      <p class="hint">Saved on this Mac. Keep Desk Pet running and visible for on-time reminders.</p>
+    </aside>
+    <section class="card agenda">
+      <nav><button id="day">Day</button><button id="timeline">Timeline</button></nav>
+      <h2 id="heading"></h2>
+      <div id="entries"></div>
+    </section>
+  </main>
+  <p id="message" class="err" role="alert"></p>
+  <dialog id="editor">
+    <form id="form">
+      <header><h1 id="caption"></h1><button type="button" id="cancel" aria-label="Close">✕</button></header>
+      <label>Title<input id="title" type="text" autofocus required maxlength="80" placeholder="What’s on your mind?"></label>
+      <div class="pair">
+        <label>Date<input id="date" type="date" min="1000-01-01" max="9999-12-31" required></label>
+        <label>Time (optional)<input id="time" type="time"></label>
+      </div>
+      <label>Reminder<select id="lead">
+        <option value="0">At the scheduled time only</option>
+        <option value="5">5 minutes before</option><option value="10">10 minutes before</option>
+        <option value="15">15 minutes before</option><option value="30">30 minutes before</option>
+        <option value="60">1 hour before</option><option value="1440">1 day before</option>
+      </select></label>
+      <div id="help" class="hint"></div>
+      <label>Notes<textarea id="notes" rows="4" maxlength="4000" placeholder="Details, links, or things to bring…"></textarea></label>
+      <div id="error" class="err" role="alert"></div>
+      <footer><button type="button" id="remove">Delete</button><button id="save" class="primary">Save entry</button></footer>
+    </form>
+  </dialog>
+  <script src="calendar.js"></script>
+</body>
+</html>

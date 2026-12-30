@@ -1,6 +1,7 @@
 /* global panel, document */
 const $ = (id) => document.getElementById(id);
 let state = null;
+$('calendar').onclick = () => panel.openCalendar();
 
 function el(tag, props = {}, ...kids) {
   const e = document.createElement(tag);

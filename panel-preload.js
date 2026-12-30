@@ -8,6 +8,8 @@ contextBridge.exposeInMainWorld('panel', {
   set: (key, value) => ipcRenderer.invoke('panel:set', key, value),
   onState: (cb) => ipcRenderer.on('panel:state', (_e, s) => cb(s)),
   testSound: () => ipcRenderer.invoke('panel:test-sound'),
+  calendar: (action, input) => ipcRenderer.invoke('calendar:change', action, input),
+  openCalendar: () => ipcRenderer.send('panel:open','calendar'),
   addAlarm: (text) => ipcRenderer.invoke('notes:add-alarm', text),
   addAlarmIn: (minutes, text) => ipcRenderer.invoke('notes:add-alarm-in', minutes, text),
   removeAlarm: (id) => ipcRenderer.invoke('notes:remove-alarm', id),

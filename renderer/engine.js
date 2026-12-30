@@ -62,7 +62,8 @@
   let nextIdleThink = 3;
   let rub = 0; let rubbing = 0;
   const blink = { next: 2 + Math.random() * 3, until: 0 };
-  let bubbleTimer = 0;
+  let bubbleTimer = 0, reminding = false;
+  const queuedReminders = [];
   let time = 0;
   let viewIndex = 0; let viewUntil = 0; let viewScroll = 0;
   let lookLevel = 0; // which way the head is turned on screen: -2 far left ... 2 far right
@@ -237,6 +238,7 @@
       pet.x = next.savedX != null ? next.savedX : (next.screen.left + next.screen.right) / 2;
       pet.y = next.screen.floor;
       say(pickLine() || 'Hi!');
+      desk.ready?.();
     } else if (!pet.perch && !BUSY.includes(pet.state) && pet.y === prevFloor) {
       pet.y = next.screen.floor;
     }
@@ -399,7 +401,7 @@
     return lines && lines.length ? lines[Math.floor(Math.random() * lines.length)] : null;
   }
   function say(text, seconds = 2.2) {
-    if (!text) return;
+    if (!text || reminding) return;
     bubble.textContent = text;
     bubble.classList.add('show');
     bubbleTimer = seconds;
@@ -650,9 +652,11 @@
   /* ---------- reminders ---------- */
   const reminderClock = { water: performance.now(), stretch: performance.now(), meal: '' };
   function remind(text) {
+    if (reminding) { queuedReminders.push(text); return; }
     if (pet.state === 'sleep' || pet.state === 'yawn') wake();
     if (canAct()) setState('happy');
     say(text, 10);
+    reminding = true;
     Sound.play('chime');
   }
   // from bedtime until 5 in the morning: no water or stretch reminders
@@ -1181,6 +1185,7 @@
       sub: [
         { icon:'🎒',label:'Pocket',action:()=>desk.openPanel('pocket') },
         { icon: '🏠', img: art('sleep'), label: home ? 'Pack up' : 'Little house', action: () => runAction('home') },
+        { icon: '📅', label: 'Calendar', action: () => desk.openPanel('calendar') },
         { icon: '📝', img: art('idle'), label: 'Notes', action: () => desk.openPanel('notes') },
         { icon: '🔍', img: art('walk'), label: 'Find files', action: () => { desk.openPanel('finder'); runAction('found', 'Let me look~'); } },
         { icon: settings.quiet ? '🔔' : '🤫', img: art('sleep'), low: true, label: settings.quiet ? 'End quiet' : 'Quiet mode', action: () => desk.setQuiet(!settings.quiet) },
@@ -1447,9 +1452,16 @@
     else if (hand && nearPet(mouse.x, mouse.y, 30)) Props.hand(ctx, mouse.x, mouse.y, false);
 
     // the speech bubble follows the pet's head (above any clouds)
-    bubble.style.left = `${headX}px`;
-    bubble.style.top = `${headY - 14 - 30 * scale - clouds.length * 30}px`;
-    if (bubbleTimer > 0) { bubbleTimer -= dt; if (bubbleTimer <= 0) bubble.classList.remove('show'); }
+    bubble.style.left = `${Math.max(115,Math.min(innerWidth-115,headX))}px`;
+    bubble.style.top = `${Math.max(reminding ? 175 : 60,headY - 14 - 30 * scale - clouds.length * 30)}px`;
+    if (bubbleTimer > 0) {
+      bubbleTimer -= dt;
+      if (bubbleTimer <= 0) {
+        reminding = false;
+        bubble.classList.remove('show');
+        if (queuedReminders.length) remind(queuedReminders.shift());
+      }
+    }
 
     refreshHover();
   }
