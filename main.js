@@ -18,6 +18,9 @@ const DEFAULT_SETTINGS = {
   stayPut: false,           // no wandering, no jumping onto windows by itself
   windowJumps: 'sometimes', // off | rarely | sometimes | often
   sleepWhenAway: true,      // nap when you leave the computer
+  reminders: { water: false, stretch: false, meals: false },
+  activity: 50,             // 0 = calm, 100 = always up to something
+  sound: { on: false, volume: 0.5 },
   showInFullscreen: false,  // stay visible over full-screen apps and videos
 };
 
@@ -26,6 +29,8 @@ try { Object.assign(state, JSON.parse(fs.readFileSync(STATE_FILE, 'utf8'))); } c
 state.settings = {
   ...DEFAULT_SETTINGS,
   ...state.settings,
+  reminders: { ...DEFAULT_SETTINGS.reminders, ...(state.settings || {}).reminders },
+  sound: { ...DEFAULT_SETTINGS.sound, ...(state.settings || {}).sound },
 };
 function saveState() {
   try { fs.writeFileSync(STATE_FILE, JSON.stringify(state, null, 2)); } catch {}
@@ -235,6 +240,9 @@ function setSetting(key, value) {
   state.settings[key] = value; saveState(); sendSettings(); buildTray();
   if (key === 'showInFullscreen') { fullscreenHidden = !value; checkFullscreen(); if (value && !userHidden && win) win.showInactive(); }
 }
+function setReminder(key, on) {
+  state.settings.reminders[key] = on; saveState(); sendSettings(); buildTray();
+}
 function setScale(s) {
   state.scale = Math.round(Math.max(0.4, Math.min(2.5, s)) * 100) / 100;
   saveState(); sendSettings();
@@ -265,6 +273,18 @@ function settingsMenu() {
       label: 'Nap when I leave the computer', type: 'checkbox', checked: s.sleepWhenAway,
       click: (i) => setSetting('sleepWhenAway', i.checked),
     },
+    {
+      label: 'Sound effects', type: 'checkbox', checked: s.sound.on,
+      click: (i) => setSetting('sound', { ...s.sound, on: i.checked }),
+    },
+    {
+      label: 'Reminders',
+      submenu: [
+        { label: 'Drink water (every 45 min)', type: 'checkbox', checked: s.reminders.water, click: (i) => setReminder('water', i.checked) },
+        { label: 'Stand up and stretch (every hour)', type: 'checkbox', checked: s.reminders.stretch, click: (i) => setReminder('stretch', i.checked) },
+        { label: 'Meal times (12:00 and 18:30)', type: 'checkbox', checked: s.reminders.meals, click: (i) => setReminder('meals', i.checked) },
+      ],
+    },
   ];
 }
 
@@ -291,6 +311,13 @@ function buildPetMenu(ctx) {
       { label: 'Jump onto a window', enabled: !!ctx.canJumpUp, click: () => command('jumpUp') },
       { label: 'Jump down', visible: !!ctx.onWindow, click: () => command('jumpDown') },
       { label: 'Hide at the screen edge', click: () => command('peek') },
+      { label: 'Walk round the screen', click: () => command('edgewalk') },
+      { type: 'separator' },
+      { label: 'Tilt head', click: () => command('tilt') },
+      { label: 'Eat', click: () => command('eat') },
+      { label: 'Sing', click: () => command('sing') },
+      { label: 'Fly', click: () => command('fly') },
+      { label: 'Curl into a ball', click: () => command('ball') },
     ],
   });
   items.push({ type: 'separator' }, ...settingsMenu(), { type: 'separator' }, petMenu());

@@ -1,12 +1,12 @@
 // The pet's brain: poses, physics, mouse handling and everything it does by
-// itself. How the pet looks is in looks.js.
-/* global window, document, performance, requestAnimationFrame, createLook */
+// itself. How the pet looks is in looks.js, cushions/plates/etc. are props.js.
+/* global window, document, performance, requestAnimationFrame, createLook, Props, Sound */
 (function () {
   const desk = window.desk || { // lets the page open in a plain browser for testing
     getInfo: async () => ({
       pet: { name: 'mochi', def: { type: 'procedural', lines: ['Hi!'] }, baseUrl: '' },
       screen: { floor: window.innerHeight - 10, left: 0, right: window.innerWidth, top: 0 },
-      savedX: null, scale: 1, settings: { windowJumps: 'sometimes' },
+      savedX: null, scale: 1, settings: { windowJumps: 'sometimes', reminders: {}, activity: 50, sound: {} },
     }),
     getWindows: async () => [],
     onInfo() {}, onSettings() {}, onWindows() {}, onUserIdle() {}, onCommand() {},
@@ -18,7 +18,7 @@
   const AWAY_SECONDS = 180;      // you're "away" after 3 minutes without mouse/keyboard
   const DOUBLE_CLICK_MS = 260;
   const JUMP_CHANCE = { off: 0, rarely: 0.05, sometimes: 0.15, often: 0.35 };
-  const BUSY = ['drag', 'fall', 'jump', 'peek'];
+  const BUSY = ['drag', 'fall', 'jump', 'peek', 'edgewalk', 'fly', 'curl', 'uncurl'];
 
   const canvas = document.getElementById('stage');
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
@@ -28,7 +28,7 @@
   let look = null;
   let lookKey = '';
   let scale = 1;
-  let settings = { windowJumps: 'sometimes' };
+  let settings = { windowJumps: 'sometimes', reminders: {}, activity: 50, sound: {} };
   let perches = [];   // visible top edges of other windows: { id, x, y, segs: [[x1, x2]] }
   let userIdle = 0;   // seconds since the user last used mouse/keyboard
 
@@ -37,9 +37,14 @@
     targetX: null,
     perch: null,       // { id, wx } when sitting on a window
     peek: null,        // { side: -1 | 1, amount } when hiding at a screen edge
+    ball: false,       // curled up into a ball
     autoSleep: false,  // fell asleep because you were away
     lap: null,         // list of x positions to walk through
+    edge: null,        // walking round the screen edges: { s, end }
+    fly: null,         // { x0, y0 }
+    meal: null,        // { x, y, full, phase, t }
     swing: 0, swingV: 0, // pendulum when held by the scruff
+    fromDrag: false, turned: false,
   };
   const mouse = { x: -1, y: -1, vx: 0, lastVx: 0, over: false, capture: false };
   let press = null;   // { x, y, offX, offY, dragging, samples }
@@ -49,6 +54,10 @@
   const blink = { next: 2 + Math.random() * 3, until: 0 };
   let bubbleTimer = 0;
   let time = 0;
+  let puffs = [];
+  let floats = [];
+  let cushionK = 0;
+  let lookBack = 0;
   let scaleSaveTimer = 0;
 
   window.__deskpet = pet; // handy for debugging in DevTools
@@ -64,6 +73,8 @@
 
   function applySettings(s) {
     settings = { ...settings, ...s };
+    const snd = settings.sound || {};
+    Sound.configure({ on: snd.on, vol: snd.volume, files: info && info.pet.def.sounds, baseUrl: info ? info.pet.baseUrl : '' });
   }
 
   async function applyInfo(next) {
@@ -78,7 +89,8 @@
       try { await l.ready; } catch (e) { console.error(e); say(`Can't load art: ${e.message}`, 5); return; }
       const morphing = look && !first;
       look = l; lookKey = key;
-      if (morphing) setState('happy');
+      Props.load(next.pet.def.props, next.pet.baseUrl);
+      if (morphing) { puff(); pet.ball = false; setState('happy'); }
     }
     if (first) {
       pet.x = next.savedX != null ? next.savedX : (next.screen.left + next.screen.right) / 2;
@@ -110,8 +122,8 @@
       case 'wake': wake(); break;
       case 'hello':
         if (pet.state === 'sleep') wake();
-        if (!BUSY.includes(pet.state)) setState('happy');
-        say(pickLine() || 'Here!');
+        if (!pet.ball && !BUSY.includes(pet.state)) setState('happy');
+        say(pickLine() || 'Here!'); Sound.play('happy');
         break;
       case 'recall':
         reset();
@@ -120,10 +132,17 @@
         setState('fall');
         break;
       case 'lap': startLap(); break;
+      case 'edgewalk': startEdgeWalk(); break;
       case 'jumpUp': { const t = findJumpTarget(); if (t) jumpTo(t); else say('No window to sit on'); break; }
       case 'jumpDown': jumpDown(); break;
       case 'peek': reset(); enterPeek(pet.x < (info.screen.left + info.screen.right) / 2 ? -1 : 1, pet.y - 120); break;
       case 'unpeek': leavePeek(); break;
+      case 'ball': curlUp(); break;
+      case 'unball': uncurl(); break;
+      case 'tilt': if (canAct()) setState('tilt'); break;
+      case 'eat': startMeal(); break;
+      case 'sing': if (canAct()) { setState('sing'); Sound.play('sing'); } break;
+      case 'fly': startFly(); break;
       default: break;
     }
   }
@@ -131,20 +150,21 @@
   /* ---------- small helpers ---------- */
   function setState(s) {
     if (pet.state === s) return;
-    pet.state = s; pet.t = 0;
+    pet.state = s; pet.t = 0; pet.turned = false;
   }
+  function canAct() { return !BUSY.includes(pet.state) && pet.state !== 'drag' && !pet.ball && !pet.meal; }
   function reset() {
     leavePeek(true);
-    pet.perch = null; pet.lap = null;
+    pet.perch = null; pet.lap = null; pet.edge = null; pet.fly = null;
     if (pet.state === 'sleep') pet.autoSleep = false;
   }
   function petH() {
     if (!look) return 80;
-    return look.size.h * scale;
+    return (pet.ball ? look.ballSize : look.size.h) * scale;
   }
   function halfW() {
     if (!look) return 40;
-    return (look.size.w * scale) / 2;
+    return ((pet.ball ? look.ballSize : look.size.w) * scale) / 2;
   }
   function screenLR() { return [info.screen.left + halfW(), info.screen.right - halfW()]; }
   function bounds() {
@@ -169,20 +189,44 @@
     bubble.classList.add('show');
     bubbleTimer = seconds;
   }
+  function puff() {
+    const cy = pet.y - petH() / 2;
+    for (let i = 0; i < 10; i++) {
+      const a = (i / 10) * Math.PI * 2;
+      puffs.push({ x: pet.x, y: cy, vx: Math.cos(a) * 160, vy: Math.sin(a) * 120, life: 0.55, r: 10 + Math.random() * 10 });
+    }
+    Sound.play('morph');
+  }
+  function activity() { return (settings.activity ?? 50) / 50; } // 0..2, 1 = normal
 
   /* ---------- sleeping ---------- */
   function goToSleep(auto) {
-    if (pet.state === 'sleep') { pet.autoSleep = pet.autoSleep && auto; return; }
+    if (pet.state === 'sleep' || pet.state === 'yawn') { pet.autoSleep = pet.autoSleep && auto; return; }
     if (BUSY.includes(pet.state) && pet.state !== 'peek') return;
     reset();
     pet.autoSleep = auto;
-    setState('sleep');
+    pet.meal = null;
+    if (pet.ball) { setState('sleep'); return; }
+    setState('yawn'); // the yawn ends in sleep
+    Sound.play('yawn');
   }
   function wake() {
-    if (pet.state !== 'sleep') return;
+    if (pet.state !== 'sleep' && pet.state !== 'yawn') return;
     pet.autoSleep = false;
-    setState('land');
+    setState(pet.ball ? 'idle' : 'land');
     say('...huh?');
+  }
+
+  /* ---------- ball ---------- */
+  function curlUp() {
+    if (pet.ball || BUSY.includes(pet.state) || pet.state === 'drag') return;
+    if (pet.state === 'sleep') wake();
+    pet.meal = null;
+    setState('curl'); Sound.play('helper');
+  }
+  function uncurl() {
+    if (!pet.ball) return;
+    pet.ball = false; setState('uncurl'); Sound.play('happy');
   }
 
   /* ---------- windows to sit on ---------- */
@@ -266,11 +310,112 @@
   }
   function wander() {
     const [lo, hi] = bounds();
-    const range = 100 + Math.random() * 260;
+    const range = 100 + Math.random() * 260 * Math.min(1.5, activity());
     pet.targetX = pet.x + (Math.random() < 0.5 ? -range : range);
     pet.targetX = Math.max(lo, Math.min(hi, pet.targetX));
     if (Math.abs(pet.targetX - pet.x) > 20) setState('walk');
   }
+
+  // walk all the way round the screen: along the floor, up the right side,
+  // across the top upside down, down the left side and back home
+  function edgeGeom() {
+    const sc = info.screen;
+    return { L: sc.left, R: sc.right, T: sc.top, B: sc.floor, W: sc.right - sc.left, H: sc.floor - sc.top };
+  }
+  function startEdgeWalk() {
+    if (pet.state === 'sleep') wake();
+    if (!canAct() && pet.state !== 'walk') return;
+    const g = edgeGeom();
+    reset();
+    pet.y = g.B;
+    const start = pet.x - g.L;
+    pet.edge = { s: start, end: start + 2 * g.W + 2 * g.H };
+    setState('edgewalk');
+  }
+  // position along the perimeter, measured from the bottom-left corner going right
+  function edgePose(s) {
+    const g = edgeGeom(); const P = 2 * g.W + 2 * g.H;
+    let d = ((s % P) + P) % P;
+    if (d < g.W) return { x: g.L + d, y: g.B, rot: 0 };
+    d -= g.W;
+    if (d < g.H) return { x: g.R, y: g.B - d, rot: -Math.PI / 2 };
+    d -= g.H;
+    if (d < g.W) return { x: g.R - d, y: g.T, rot: Math.PI };
+    d -= g.W;
+    return { x: g.L, y: g.T + d, rot: Math.PI / 2 };
+  }
+  function stopEdgeWalk() {
+    if (!pet.edge) return;
+    const p = edgePose(pet.edge.s);
+    pet.edge = null;
+    pet.x = Math.max(info.screen.left + halfW(), Math.min(info.screen.right - halfW(), p.x));
+    pet.y = Math.max(info.screen.top + petH(), p.y);
+    pet.vx = 0; pet.vy = 0;
+    setState(Math.abs(pet.y - info.screen.floor) < 1 ? 'idle' : 'fall');
+  }
+
+  /* ---------- flying, eating ---------- */
+  function startFly() {
+    if (pet.state === 'sleep') wake();
+    if (!canAct() && pet.state !== 'walk') return;
+    reset();
+    pet.fly = { x0: pet.x, y0: pet.y };
+    setState('fly');
+  }
+  function startMeal() {
+    if (pet.meal) return;
+    if (pet.state === 'sleep' || pet.state === 'yawn') wake();
+    if (pet.ball) uncurl();
+    if (pet.perch) { jumpDown(); setTimeout(startMeal, 1500); return; }
+    if (BUSY.includes(pet.state) || pet.state === 'drag') { setTimeout(startMeal, 1200); return; }
+    const side = pet.x > (info.screen.left + info.screen.right) / 2 ? -1 : 1;
+    const x = pet.x + side * (halfW() * 0.9 + 18 * scale);
+    const meal = { x, y: groundY(), full: true, phase: 'coming', t: 0 };
+    pet.meal = meal;
+    say('Meow~ dinner time!', 2.5);
+    setTimeout(() => {
+      if (pet.meal !== meal) return;
+      puff();
+      meal.phase = 'eating'; meal.t = 0;
+      pet.facing = side; setState('eat');
+    }, 600);
+  }
+  function updateMeal(dt) {
+    const m = pet.meal;
+    if (!m) return;
+    m.t += dt;
+    if (m.phase === 'eating') {
+      if (['drag', 'fall', 'jump'].includes(pet.state)) { pet.meal = null; return; } // picked up mid-meal
+      if (pet.state !== 'eat') setState('eat');
+      if (Math.floor(m.t / 0.6) !== Math.floor((m.t - dt) / 0.6)) Sound.play('eat');
+      if (m.t > 6) { m.full = false; m.phase = 'done'; m.t = 0; setState('happy'); say('So full~ ♥'); }
+    } else if (m.phase === 'done' && m.t > 1.2) {
+      pet.meal = null;
+    }
+  }
+
+  /* ---------- reminders ---------- */
+  const reminderClock = { water: performance.now(), stretch: performance.now(), meal: '' };
+  function remind(text) {
+    if (pet.state === 'sleep' || pet.state === 'yawn') wake();
+    if (canAct()) setState('happy');
+    say(text, 10);
+    Sound.play('chime');
+  }
+  setInterval(() => {
+    const r = settings.reminders || {};
+    if (!info || userIdle > 120) return; // don't nag an empty room
+    const now = performance.now();
+    if (r.water && now - reminderClock.water > 45 * 60e3) { reminderClock.water = now; remind('Time for some water! 💧'); return; }
+    if (r.stretch && now - reminderClock.stretch > 60 * 60e3) { reminderClock.stretch = now; remind('Stand up and stretch a bit~'); return; }
+    if (r.meals) {
+      const d = new Date();
+      const hm = d.getHours() * 60 + d.getMinutes();
+      const slot = hm >= 12 * 60 && hm < 12 * 60 + 30 ? 'lunch' : hm >= 18 * 60 + 30 && hm < 19 * 60 ? 'dinner' : null;
+      const key = slot && `${d.toDateString()} ${slot}`;
+      if (slot && reminderClock.meal !== key) { reminderClock.meal = key; startMeal(); }
+    }
+  }, 20e3);
 
   /* ---------- behaviour ---------- */
   function think(dt) {
@@ -278,13 +423,24 @@
     switch (pet.state) {
       case 'idle': {
         if (settings.sleepWhenAway && userIdle >= AWAY_SECONDS) { goToSleep(true); break; }
+        // look back at the mouse when it goes behind
+        const dx = mouse.x - pet.x;
+        if (!pet.ball && Math.abs(dx) > 80 && Math.abs(dx) < 500 && Math.sign(dx) !== pet.facing && Math.abs(mouse.y - pet.y) < 400) {
+          lookBack += dt;
+          if (lookBack > 1.2) { lookBack = 0; setState('turn'); break; }
+        } else lookBack = 0;
         if (pet.t > nextIdleThink) {
-          nextIdleThink = 3 + Math.random() * 7;
+          nextIdleThink = (3 + Math.random() * 7) / Math.max(0.3, activity());
           pet.t = 0;
+          if (pet.ball) { if (!settings.stayPut && Math.random() < 0.5) wander(); break; }
+          const roll = Math.random();
+          if (roll < 0.08) { setState('tilt'); break; }
+          if (roll < 0.08 + 0.03 * activity()) { setState('sing'); Sound.play('sing'); break; }
           if (settings.stayPut) break;
           const target = Math.random() < (JUMP_CHANCE[settings.windowJumps] || 0) ? findJumpTarget() : null;
           if (target) { jumpTo(target); break; }
           if (pet.perch && Math.random() < 0.08) { jumpDown(); break; }
+          if (Math.random() < 0.02 * activity()) { startFly(); break; }
           if (Math.random() < 0.6) wander();
         }
         break;
@@ -292,7 +448,7 @@
       case 'walk': {
         const dir = Math.sign(pet.targetX - pet.x);
         pet.facing = dir || pet.facing;
-        pet.x += dir * look.walkSpeed * scale * dt;
+        pet.x += dir * look.walkSpeed * scale * (pet.ball ? 1.3 : 1) * dt;
         if (Math.sign(pet.targetX - pet.x) !== dir) {
           pet.x = pet.targetX;
           if (pet.lap && pet.lap.length) { pet.targetX = pet.lap.shift(); break; }
@@ -300,6 +456,25 @@
           setState('idle');
           if (!pet.perch) desk.saveX(pet.x);
         }
+        break;
+      }
+      case 'edgewalk': {
+        pet.edge.s += look.walkSpeed * scale * 1.5 * dt;
+        if (pet.edge.s >= pet.edge.end) {
+          const p = edgePose(pet.edge.end);
+          pet.edge = null; pet.x = p.x; pet.y = info.screen.floor; setState('happy'); say('Back home!');
+        }
+        break;
+      }
+      case 'fly': {
+        const f = pet.fly; const t = pet.t;
+        const [lo, hi] = screenLR();
+        pet.x = Math.max(lo, Math.min(hi, f.x0 + 180 * Math.sin(t * 0.9)));
+        const lift = Math.min(1, t / 0.8) * (130 + 60 * Math.sin(t * 1.7));
+        pet.y = Math.max(info.screen.top + petH() + 30, f.y0 - lift);
+        pet.facing = Math.cos(t * 0.9) >= 0 ? 1 : -1;
+        if (Math.floor(t / 0.45) !== Math.floor((t - dt) / 0.45)) Sound.play('flap');
+        if (t > 7) { pet.fly = null; pet.vx = 0; pet.vy = 0; setState('fall'); }
         break;
       }
       case 'fall':
@@ -334,8 +509,14 @@
         pet.peek.amount += (want - pet.peek.amount) * Math.min(1, dt * 6);
         break;
       }
+      case 'sing': if (pet.t > 5.5) setState('idle'); break;
+      case 'turn':
+        if (pet.t >= 0.35 && !pet.turned) { pet.turned = true; pet.facing = -pet.facing; }
+        if (pet.t >= 0.7) setState('idle');
+        break;
+      case 'curl': if (pet.t >= 0.6) { pet.ball = true; setState('idle'); say('Boing~', 1); } break;
       default:
-        if (oneShot && pet.t >= oneShot) setState('idle');
+        if (oneShot && pet.t >= oneShot) setState(look.after(pet.state));
         break;
     }
   }
@@ -344,8 +525,10 @@
     const hard = vy > 900;
     pet.vx = 0; pet.vy = 0;
     if (hard) {
-      setState('land');
-    } else setState(pet.perch ? 'happy' : 'idle');
+      setState(pet.ball ? 'idle' : 'land'); Sound.play('land');
+    } else if (pet.fromDrag && !pet.ball) setState('turn');
+    else setState(pet.perch && !pet.ball ? 'happy' : 'idle');
+    pet.fromDrag = false;
   }
 
   // keep a perched pet on its window: follow it, fall if it goes away
@@ -398,10 +581,10 @@
     }
     refreshHover();
     // rubbing over the pet makes it happy
-    if (mouse.over && !['sleep', 'peek', 'drag'].includes(pet.state) && !BUSY.includes(pet.state)) {
+    if (mouse.over && !['sleep', 'peek', 'drag', 'yawn'].includes(pet.state) && !pet.ball && !BUSY.includes(pet.state)) {
       rub += Math.hypot(dx, dy);
       if (rub > RUB_DISTANCE && pet.state !== 'happy') {
-        rub = 0; setState('happy'); say('♥');
+        rub = 0; setState('happy'); say('♥'); Sound.play('happy');
       }
     }
   });
@@ -412,12 +595,13 @@
     document.body.classList.add('dragging');
     if (pet.state === 'sleep') say('Hey!');
     reset();
-    pet.autoSleep = false;
+    pet.meal = null; pet.autoSleep = false;
     // picked up by the scruff: hang just below the mouse
-    press.offX = 0; press.offY = petH() * 0.95;
+    press.offX = 0; press.offY = pet.ball ? petH() * 0.5 : petH() * 0.95;
     pet.x = mouse.x; pet.y = mouse.y + press.offY;
     pet.swing = 0; pet.swingV = 0;
     setState('drag');
+    Sound.play('lift');
   }
 
   canvas.addEventListener('mousedown', (e) => {
@@ -431,14 +615,19 @@
   });
 
   function onSingleClick() {
+    Sound.play('click');
     if (pet.state === 'peek') { leavePeek(); say('Found me!'); return; }
-    if (pet.state === 'sleep') { wake(); return; }
+    if (pet.state === 'edgewalk') { stopEdgeWalk(); return; }
+    if (pet.state === 'sleep' || pet.state === 'yawn') { wake(); return; }
     if (BUSY.includes(pet.state)) return;
+    if (pet.ball) { pet.vy = -420; pet.vx = 0; setState('jump'); say('Boing!', 1.2); return; }
+    if (pet.meal) return;
     setState('happy');
     say(pickLine());
   }
   function onDoubleClick() {
     if (pet.state === 'peek') { leavePeek(); return; }
+    if (pet.ball) { uncurl(); return; }
     setState('happy'); say('♪');
   }
   function handleClick() {
@@ -461,7 +650,7 @@
     pet.swing = 0; pet.swingV = 0;
     const gentle = Math.hypot(vx, vy) < 300;
     // let go at the screen's side: hide there with just the head showing
-    if (gentle && (mouse.x <= info.screen.left + 30 || mouse.x >= info.screen.right - 30)) {
+    if (gentle && !pet.ball && (mouse.x <= info.screen.left + 30 || mouse.x >= info.screen.right - 30)) {
       enterPeek(mouse.x < (info.screen.left + info.screen.right) / 2 ? -1 : 1, pet.y - petH() * 0.5);
       return;
     }
@@ -469,11 +658,12 @@
     if (gentle) {
       for (const w of perches) {
         if (pet.y > w.y - 60 && pet.y < w.y + 30 && w.segs.some(([s, e]) => pet.x >= s + 10 && pet.x <= e - 10)) {
-          sitOn(w); setState('happy'); return;
+          sitOn(w); setState(pet.ball ? 'idle' : 'turn'); return;
         }
       }
     }
-    if (Math.abs(pet.vx) > 1500) { say('Wheee!'); }
+    if (Math.abs(pet.vx) > 1500) { say('Wheee!'); Sound.play('whee'); }
+    pet.fromDrag = true;
     setState('fall');
   }
   document.addEventListener('mouseup', (e) => {
@@ -514,6 +704,7 @@
     pet.t += dt;
     think(dt);
     followWindow();
+    updateMeal(dt);
     const airborne = BUSY.includes(pet.state) || pet.state === 'drag';
     if (!airborne && !onGround()) {
       if (pet.y < groundY()) setState('fall'); else pet.y = groundY();
@@ -537,10 +728,16 @@
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
+    // things behind the pet
+    cushionK += ((pet.state === 'sleep' && !pet.ball ? 1 : 0) - cushionK) * Math.min(1, dt * 4);
+    if (cushionK > 0.02) Props.cushion(ctx, pet.x, pet.y, look.size.w * scale, cushionK);
+    if (pet.state === 'fly') Props.wings(ctx, pet.x, pet.y - petH() * 0.55, scale, Math.sin(time * 14));
+
     let headX = pet.x; let headY = pet.y - petH();
     const p = {
-      state: pet.state === 'peek' ? 'idle' : pet.state,
-      t: pet.t, time, facing: pet.facing, gaze, blink: time < blink.until,
+      state: pet.state === 'peek' ? 'idle' : pet.state === 'edgewalk' ? 'walk' : pet.state,
+      t: pet.state === 'edgewalk' ? time : pet.t,
+      time, facing: pet.facing, gaze, blink: time < blink.until,
     };
     ctx.save();
     if (pet.state === 'peek') {
@@ -552,20 +749,34 @@
       ctx.rotate(side < 0 ? Math.PI / 2 : -Math.PI / 2);
       headX = side < 0 ? info.screen.left + h * amount * 0.5 : info.screen.right - h * amount * 0.5;
       headY = pet.y - 40;
+    } else if (pet.state === 'edgewalk') {
+      const e = edgePose(pet.edge.s);
+      ctx.translate(e.x, e.y); ctx.rotate(e.rot);
+      p.facing = 1;
+      headX = e.x + Math.sin(e.rot) * petH(); headY = e.y - Math.cos(e.rot) * petH();
     } else {
       ctx.translate(pet.x, pet.y);
-      if (pet.state === 'drag') {
+      if (pet.state === 'drag' && !pet.ball) {
         const h = petH();
         ctx.translate(0, -h); ctx.rotate(pet.swing); ctx.translate(0, h);
       }
     }
     ctx.scale(scale, scale);
-    look.draw(ctx, p);
+    if (pet.ball || (pet.state === 'curl' && pet.t > 0.45)) look.drawBall(ctx, p);
+    else look.draw(ctx, p);
     ctx.restore();
 
-    if (pet.state === 'sleep') drawZzz(pet.x + halfW() * 0.6, pet.y - petH() * 0.85);
+    // things in front of the pet
+    if (pet.meal && pet.meal.phase !== 'coming') Props.plate(ctx, pet.meal.x, pet.meal.y, scale, pet.meal.full);
+    if (pet.state === 'sing') {
+      Props.mic(ctx, pet.x + pet.facing * halfW() * 0.45, pet.y - petH() * 0.42, scale, pet.facing * -0.3);
+      if (Math.floor(time * 3) !== Math.floor((time - dt) * 3)) floats.push({ text: Math.random() < 0.5 ? '♪' : '♫', x: pet.x + pet.facing * halfW(), y: pet.y - petH() * 0.8, vy: -45, life: 1.4, size: 16 });
+    }
+    if (pet.state === 'sleep') drawZzz(pet.ball ? pet.x + halfW() : pet.x + halfW() * 0.6, pet.y - petH() * 0.85);
 
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    drawPuffs(dt);
+    drawFloats(dt);
     // the speech bubble follows the pet's head
     bubble.style.left = `${headX}px`;
     bubble.style.top = `${headY - 14 - 30 * scale}px`;
@@ -577,12 +788,24 @@
   function drawZzz(x, y) {
     for (let i = 0; i < 3; i++) {
       const k = ((time * 0.6) + i / 3) % 1;
-      ctx.globalAlpha = Math.sin(Math.PI * k);
-      ctx.font = `700 ${14 + i * 2}px -apple-system, sans-serif`;
-      ctx.fillStyle = '#3B2A1E';
-      ctx.fillText('z', x + k * 18, y - k * 30);
+      Props.float(ctx, 'z', x + k * 18, y - k * 30, 14 + i * 2, Math.sin(Math.PI * k));
     }
-    ctx.globalAlpha = 1;
+  }
+  function drawPuffs(dt) {
+    if (!puffs.length) return;
+    ctx.save();
+    for (const p of puffs) {
+      p.life -= dt; p.x += p.vx * dt; p.y += p.vy * dt; p.vx *= 0.92; p.vy *= 0.92; p.r += 30 * dt;
+      ctx.globalAlpha = Math.max(0, p.life / 0.55) * 0.85;
+      ctx.fillStyle = '#FFFFFF'; ctx.strokeStyle = '#D9CFC4'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    }
+    puffs = puffs.filter((p) => p.life > 0);
+    ctx.restore();
+  }
+  function drawFloats(dt) {
+    for (const f of floats) { f.life -= dt; f.y += f.vy * dt; Props.float(ctx, f.text, f.x, f.y, f.size, f.life, f.color); }
+    floats = floats.filter((f) => f.life > 0);
   }
 
   // for tests and DevTools
@@ -592,7 +815,7 @@
     jumpToWindow: (id) => { const p = perchById(id); if (p) jumpTo({ x: (p.segs[0][0] + p.segs[0][1]) / 2, y: p.y }); return !!p; },
     run: runAction,
     press: () => press && { ...press, samples: press.samples.length },
-    state: () => ({ state: pet.state, x: Math.round(pet.x), y: Math.round(pet.y) }),
+    state: () => ({ state: pet.state, x: Math.round(pet.x), y: Math.round(pet.y), ball: pet.ball, meal: pet.meal && pet.meal.phase, cushion: +cushionK.toFixed(2) }),
   };
 
   requestAnimationFrame(frame);
