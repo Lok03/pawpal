@@ -1,0 +1,13 @@
+{
+  "name": "desk-pet",
+  "version": "0.1.0",
+  "description": "Your own desktop pet",
+  "main": "main.js",
+  "private": true,
+  "scripts": {
+    "start": "electron ."
+  },
+  "devDependencies": {
+    "electron": "^39.0.0"
+  }
+}

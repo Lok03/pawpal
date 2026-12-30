@@ -1,0 +1,7 @@
+{
+  "name": "Mochi (placeholder)",
+  "type": "procedural",
+  "walkSpeed": 70,
+  "colors": { "body": "#FFF1DC", "outline": "#3B2A1E", "blush": "#FFB3B3", "eye": "#2B1F17" },
+  "lines": ["Hi!", "Mochi~", "What are you working on?", "Pat me!", "Snack time?"]
+}
