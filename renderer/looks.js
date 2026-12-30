@@ -1,20 +1,28 @@
-// How a pet is drawn.
+// How a pet is drawn. Three kinds, picked by "type" in pets/<name>/pet.json:
 //
-// A look has this interface:
+//   "procedural" - drawn in code (the placeholder Mochi). No images needed.
+//   "image"      - ONE picture of your character, plus optional extra pictures
+//                  per pose ("images": { "sleep": "sleep.png", ... }) and
+//                  optional separate head/body layers ("parts") so the head can
+//                  tilt and follow the mouse on its own. The code squashes,
+//                  bounces, tilts and flips the pictures for every action.
+//   "sprites"    - full frame-by-frame animation: one sprite sheet per pose.
+//
+// Every look has the same interface:
 //   size              -> { w, h } unscaled size of the character in px
 //   duration(state)   -> seconds for one-shot poses (land, happy…), or null
 //   draw(ctx, p)      -> draw with the feet at (0, 0)
 //                        p = { state, t, time, facing, gaze, blink }
 //   ready             -> Promise that resolves once images are loaded
 
-/* global window */
+/* global window, Image */
 (function () {
   // poses that play once and then return to idle (seconds)
   const ONE_SHOT = {
     land: 0.5, happy: 0.8,
   };
 
-  // Squash / stretch / hop / tilt for each pose.
+  // Squash / stretch / hop / tilt for each pose. Used by "procedural" and "image".
   function motion(p) {
     const { state, t, time } = p;
     const m = { sx: 1, sy: 1, dy: 0, rot: 0 };
@@ -67,7 +75,7 @@
     ctx.scale(m.sx, m.sy);
   }
 
-  /* ---------- Mochi, drawn in code ---------- */
+  /* ---------- "procedural": Mochi, the placeholder ---------- */
   function proceduralLook(def) {
     const c = Object.assign({
       body: '#FFF1DC', outline: '#3B2A1E', blush: '#FFB3B3', eye: '#2B1F17',
@@ -158,7 +166,125 @@
     };
   }
 
+  /* ---------- helpers for image-based looks ---------- */
+  function loadImage(url) {
+    return new Promise((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = () => reject(new Error(`Could not load ${url}`));
+      img.src = url;
+    });
+  }
+
+  // If a pose has no art of its own, borrow from a similar one.
+  const FALLBACK = {
+    walk: ['idle'], sleep: ['idle'], drag: ['fall', 'idle'], fall: ['drag', 'idle'],
+    land: ['idle'], happy: ['idle'],
+  };
+  function pick(states, s) {
+    if (states[s]) return states[s];
+    for (const f of FALLBACK[s] || []) if (states[f]) return states[f];
+    return states.idle;
+  }
+
+  /* ---------- "image": your drawings, animated in code ---------- */
+  function imageLook(def, baseUrl) {
+    const anchor = def.anchor || null; // feet point inside the picture, in px ("anchors": { pose: {x, y} } overrides per pose)
+    const scale = def.artScale || 1;   // shrink big drawings to pet size
+    const imgs = {};
+    const files = Object.assign({ idle: def.image }, def.images || {});
+    const parts = def.parts || null;   // { body, head, pivot: {x, y} } same canvas size as the main image
+    const partImgs = {};
+    const loads = Object.entries(files).map(async ([s, f]) => { imgs[s] = await loadImage(baseUrl + f); });
+    if (parts) {
+      for (const k of ['body', 'head']) loads.push(loadImage(baseUrl + parts[k]).then((i) => { partImgs[k] = i; }));
+    }
+    const look = {
+      size: { w: 100, h: 100 },
+      ready: Promise.all(loads).then(() => {
+        look.size = { w: imgs.idle.width * scale, h: imgs.idle.height * scale };
+      }),
+      lines: def.lines,
+      walkSpeed: def.walkSpeed || 70,
+      duration: (s) => ONE_SHOT[s] || null,
+      draw(ctx, p) {
+        const m = motion(p);
+        const img = pick(imgs, p.state);
+        const w = img.width * scale; const h = img.height * scale;
+        // feet point: per-pose "anchors" first, then the main "anchor", then bottom-centre
+        const poseName = Object.keys(imgs).find((k) => imgs[k] === img);
+        const an = (def.anchors && def.anchors[poseName]) || anchor;
+        const ax = (an ? an.x : img.width / 2) * scale;
+        const ay = (an ? an.y : img.height) * scale;
+        ctx.save();
+        if (p.facing !== (def.faces === 'left' ? -1 : 1)) ctx.scale(-1, 1);
+        applyMotion(ctx, m, h);
+        const useParts = parts && img === imgs.idle && partImgs.body && partImgs.head;
+        if (useParts) {
+          // body, then the head turned around the neck
+          ctx.drawImage(partImgs.body, -ax, -ay, w, h);
+          const px = parts.pivot.x * scale - ax; const py = parts.pivot.y * scale - ay;
+          ctx.translate(px, py);
+          ctx.rotate(p.gaze.x * 0.08);
+          ctx.translate(p.gaze.x * 2, p.gaze.y * 1.5);
+          ctx.translate(-px, -py);
+          ctx.drawImage(partImgs.head, -ax, -ay, w, h);
+        } else {
+          ctx.drawImage(img, -ax, -ay, w, h);
+        }
+        ctx.restore();
+      },
+    };
+    return look;
+  }
+
+  /* ---------- "sprites": full frame-by-frame animation ---------- */
+  function spriteLook(def, baseUrl) {
+    const frame = def.frame;         // { w, h } of one frame
+    const anchor = def.anchor || { x: frame.w / 2, y: frame.h };
+    const scale = def.artScale || 1;
+    const states = {};
+    const ready = Promise.all(Object.entries(def.states).map(async ([s, cfg]) => {
+      states[s] = Object.assign({ fps: 8, loop: true }, cfg, { img: await loadImage(baseUrl + cfg.sheet) });
+      states[s].cols = cfg.cols || cfg.frames;
+    }));
+    function frameOf(st, t) {
+      const n = Math.floor(t * st.fps);
+      return st.loop ? n % st.frames : Math.min(n, st.frames - 1);
+    }
+    function blit(ctx, st, i) {
+      const sx = (i % st.cols) * frame.w;
+      const sy = Math.floor(i / st.cols) * frame.h;
+      ctx.drawImage(st.img, sx, sy, frame.w, frame.h,
+        -anchor.x * scale, -anchor.y * scale, frame.w * scale, frame.h * scale);
+    }
+    return {
+      size: { w: frame.w * scale, h: frame.h * scale },
+      ready,
+      lines: def.lines,
+      walkSpeed: def.walkSpeed || 70,
+      duration(s) {
+        const st = pick(states, s);
+        if (!st.loop && states[s]) return st.frames / st.fps;
+        return ONE_SHOT[s] || null; // looping art used for a one-shot pose
+      },
+      draw(ctx, p) {
+        const st = pick(states, p.state);
+        const m = st === states[p.state] ? { sx: 1, sy: 1, dy: 0, rot: 0 } : motion(p);
+        ctx.save();
+        if (def.pixelArt) ctx.imageSmoothingEnabled = false;
+        if (p.facing !== (def.faces === 'left' ? -1 : 1)) ctx.scale(-1, 1);
+        applyMotion(ctx, m, frame.h * scale);
+        blit(ctx, st, frameOf(st, p.t));
+        ctx.restore();
+      },
+    };
+  }
+
   window.createLook = function createLook(pet) {
-    return proceduralLook(pet.def);
+    const def = pet.def;
+    if (def.type === 'sprites') return spriteLook(def, pet.baseUrl);
+    if (def.type === 'image') return imageLook(def, pet.baseUrl);
+    return proceduralLook(def);
   };
 }());

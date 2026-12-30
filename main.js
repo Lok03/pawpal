@@ -3,7 +3,7 @@
 // pass through it everywhere except on the pet itself (the page decides that
 // pixel by pixel and tells us via 'pet:capture').
 const {
-  app, BrowserWindow, Tray, Menu, screen, globalShortcut, ipcMain, nativeImage, powerMonitor,
+  app, BrowserWindow, Tray, Menu, screen, globalShortcut, ipcMain, nativeImage, shell, powerMonitor,
 } = require('electron');
 const path = require('path');
 const fs = require('fs');
@@ -18,7 +18,7 @@ const DEFAULT_SETTINGS = {
   sleepWhenAway: true,      // nap when you leave the computer
 };
 
-let state = { x: null, scale: 1, settings: {} };
+let state = { pet: 'mochi', x: null, scale: 1, settings: {} };
 try { Object.assign(state, JSON.parse(fs.readFileSync(STATE_FILE, 'utf8'))); } catch {}
 state.settings = {
   ...DEFAULT_SETTINGS,
@@ -33,6 +33,12 @@ let tray = null;
 let userHidden = false;       // hidden from the menu / shortcut
 
 /* ---------- pets ---------- */
+function listPets() {
+  return fs.readdirSync(PETS_DIR, { withFileTypes: true })
+    .filter((d) => d.isDirectory() && fs.existsSync(path.join(PETS_DIR, d.name, 'pet.json')))
+    .map((d) => d.name);
+}
+
 function loadPet(name) {
   const dir = path.join(PETS_DIR, name);
   const def = JSON.parse(fs.readFileSync(path.join(dir, 'pet.json'), 'utf8'));
@@ -55,8 +61,15 @@ function screenInfo() {
 }
 
 function petInfo() {
+  const pets = listPets();
+  if (!pets.includes(state.pet)) state.pet = pets[0];
+  let pet;
+  try { pet = loadPet(state.pet); } catch (e) {
+    console.error(`Could not load pet "${state.pet}":`, e.message);
+    pet = loadPet('mochi');
+  }
   return {
-    pet: loadPet('mochi'), screen: screenInfo(), savedX: state.x, scale: state.scale, settings: state.settings,
+    pet, screen: screenInfo(), savedX: state.x, scale: state.scale, settings: state.settings,
   };
 }
 
@@ -108,7 +121,7 @@ function createWindow() {
 }
 
 // Developer check: DESKPET_SNAPSHOT=<folder> npm start
-// Saves a few pictures of the pet, then quits.
+// Cycles through every pet, saves a picture of each around the pet, then quits.
 // DESKPET_TEST=<js> runs extra page code instead (see tools/).
 function selfTest(outDir) {
   fs.mkdirSync(outDir, { recursive: true });
@@ -124,12 +137,18 @@ function selfTest(outDir) {
     await wait(1500);
     if (process.env.DESKPET_TEST) {
       const steps = require(path.resolve(process.env.DESKPET_TEST));
-      await steps({ win, wait, shot, command, state, buildPetMenu });
+      await steps({ win, wait, shot, command, switchPet, state, buildPetMenu });
     } else {
-      for (const cmd of ['hello', 'sleep']) {
-        command(cmd); await wait(cmd === 'hello' ? 250 : 900);
-        await shot(`${cmd}.png`);
+      const original = state.pet;
+      for (const p of listPets()) {
+        state.pet = p; sendInfo(); await wait(1500);
+        for (const cmd of ['hello', 'sleep']) {
+          command(cmd); await wait(cmd === 'hello' ? 250 : 900);
+          await shot(`${p}-${cmd}.png`);
+        }
+        command('wake');
       }
+      state.pet = original; saveState();
     }
     console.log('self-test done');
     app.quit();
@@ -143,6 +162,9 @@ function toggleVisible() {
   buildTray();
 }
 
+function switchPet(name) {
+  state.pet = name; saveState(); sendInfo(); buildTray();
+}
 function setSetting(key, value) {
   state.settings[key] = value; saveState(); sendSettings(); buildTray();
 }
@@ -172,6 +194,15 @@ function settingsMenu() {
   ];
 }
 
+function petMenu() {
+  return {
+    label: 'Pet',
+    submenu: listPets().map((p) => ({
+      label: p, type: 'radio', checked: p === state.pet, click: () => switchPet(p),
+    })),
+  };
+}
+
 // Right-click on the pet. ctx comes from the page: what the pet is doing now.
 function buildPetMenu(ctx) {
   const items = [];
@@ -184,7 +215,7 @@ function buildPetMenu(ctx) {
       { label: 'Walk a lap', click: () => command('lap') },
     ],
   });
-  items.push({ type: 'separator' }, ...settingsMenu());
+  items.push({ type: 'separator' }, ...settingsMenu(), { type: 'separator' }, petMenu());
   items.push({ label: 'Hide pet', accelerator: HIDE_SHORTCUT, click: toggleVisible });
   items.push({ label: 'Quit', role: 'quit' });
   return Menu.buildFromTemplate(items);
@@ -211,8 +242,11 @@ function buildTray() {
     { label: 'Sleep', click: () => command('sleep') },
     { label: 'Wake up', click: () => command('wake') },
     { type: 'separator' },
+    petMenu(),
     ...settingsMenu(),
     { type: 'separator' },
+    { label: 'Open pets folder…', click: () => shell.openPath(PETS_DIR) },
+    { label: 'Reload pet files', click: () => sendInfo() },
     {
       label: 'Start at login',
       type: 'checkbox',

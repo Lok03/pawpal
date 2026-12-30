@@ -5,7 +5,8 @@
   "main": "main.js",
   "private": true,
   "scripts": {
-    "start": "electron ."
+    "start": "electron .",
+    "make-demo": "node tools/make-demo-sprites.js"
   },
   "devDependencies": {
     "electron": "^39.0.0"

@@ -24,6 +24,7 @@
 
   let info = null;
   let look = null;
+  let lookKey = '';
   let scale = 1;
   let settings = {};
   let userIdle = 0;   // seconds since the user last used mouse/keyboard
@@ -66,10 +67,15 @@
     info = next;
     scale = next.scale || 1;
     applySettings(next.settings || {});
-    if (first) {
+    const key = JSON.stringify([next.pet.name, next.pet.def]);
+    if (key !== lookKey) {
       const l = createLook(next.pet);
       try { await l.ready; } catch (e) { console.error(e); say(`Can't load art: ${e.message}`, 5); return; }
-      look = l;
+      const morphing = look && !first;
+      look = l; lookKey = key;
+      if (morphing) setState('happy');
+    }
+    if (first) {
       pet.x = next.savedX != null ? next.savedX : (next.screen.left + next.screen.right) / 2;
       pet.y = next.screen.floor;
       say(pickLine() || 'Hi!');

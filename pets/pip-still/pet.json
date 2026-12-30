@@ -1,0 +1,10 @@
+{
+  "name": "Pip (single-image demo)",
+  "type": "image",
+  "image": "pip.png",
+  "anchor": { "x": 48, "y": 93 },
+  "faces": "right",
+  "walkSpeed": 70,
+  "artScale": 1,
+  "lines": ["I'm just one picture!", "Boing!"]
+}
