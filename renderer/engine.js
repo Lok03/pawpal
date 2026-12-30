@@ -1,7 +1,7 @@
 // The pet's brain: poses, physics, mouse handling and everything it does by
 // itself. How the pet looks is in looks.js, helpers are in helpers.js, the
 // fan-shaped menu is radial.js, cushions/plates/etc. are props.js.
-/* global window, document, performance, requestAnimationFrame, createLook, createHelpers, Radial, Props, Sound */
+/* global window, document, performance, requestAnimationFrame, createLook, createHelpers, Radial, Props, Sound, MouseEvent */
 (function () {
   const desk = window.desk || { // lets the page open in a plain browser for testing
     getInfo: async () => ({
@@ -51,7 +51,7 @@
     squash: 0, headTilt: 0,
     fromDrag: false, turned: false,
   };
-  const mouse = { x: -1, y: -1, vx: 0, lastVx: 0, over: false, capture: false };
+  const mouse = { x: -1, y: -1, vx: 0, lastVx: 0, over: false, capture: false, movedAt: -9999 };
   let press = null;   // { x, y, offX, offY, dragging, samples, target, hand }
   let pendingClick = null;
   let nextIdleThink = 3;
@@ -65,6 +65,11 @@
   let hand = null;    // petting hand mode: { since }
   const typing = { forced: false, keys: [], next: 0 };
   let lookBack = 0;
+  // where it looks (-1..1, x is forwards): the eyes get there first, then the head
+  const eyes = { x: 0, y: 0 };
+  const head = { x: 0, y: 0, roll: 0 };
+  const glance = { x: 0, y: 0, roll: 0, head: 1, next: 0 };
+  let earFlick = -9;
   let scaleSaveTimer = 0;
 
   /* ---------- the world, as the helpers see it ---------- */
@@ -650,6 +655,7 @@
   document.addEventListener('mousemove', (e) => {
     const dx = e.clientX - mouse.x; const dy = e.clientY - mouse.y;
     mouse.vx = dx; mouse.x = e.clientX; mouse.y = e.clientY;
+    mouse.movedAt = performance.now();
     if (press) {
       press.samples.push({ x: mouse.x, y: mouse.y, t: performance.now() });
       if (press.samples.length > 6) press.samples.shift();
@@ -898,10 +904,8 @@
     mouse.lastVx = mouse.vx; mouse.vx *= 0.5;
 
     blink.next -= dt;
-    if (blink.next <= 0) { blink.until = time + 0.13; blink.next = 2.5 + Math.random() * 4; }
-    const gx = mouse.x - pet.x; const gy = mouse.y - (pet.y - petH() * 0.6);
-    const gl = Math.hypot(gx, gy) || 1;
-    const gaze = { x: (gx / gl) * pet.facing, y: gy / gl };
+    if (blink.next <= 0) { blink.until = time + 0.18; blink.next = 2.5 + Math.random() * 4; }
+    updateGaze(dt);
 
     const dpr = window.devicePixelRatio || 1;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -917,7 +921,10 @@
     const p = {
       state: pet.state === 'peek' ? 'idle' : pet.state === 'edgewalk' ? 'walk' : pet.state,
       t: pet.state === 'edgewalk' ? time : pet.t,
-      time, facing: pet.facing, gaze, blink: time < blink.until, squash: pet.squash, headTilt: pet.headTilt,
+      time, facing: pet.facing, gaze: eyes, turn: head, roll: head.roll,
+      ear: 0.012 * Math.sin(time * 1.7) + (time - earFlick < 0.5 ? 0.07 * Math.sin((time - earFlick) * 25) * (1 - (time - earFlick) * 2) : 0),
+      open: Math.min(1, Math.abs(time - (blink.until - 0.09)) / 0.09),
+      blink: time < blink.until, squash: pet.squash, headTilt: pet.headTilt,
     };
     ctx.save();
     if (pet.state === 'peek') {
@@ -981,6 +988,30 @@
     refreshHover();
   }
 
+  // Follow the cursor while it's close and moving. Otherwise glance about,
+  // sometimes with a little head tilt, sometimes with only the eyes.
+  function updateGaze(dt) {
+    const gx = mouse.x - pet.x; const gy = mouse.y - (pet.y - petH() * 0.6);
+    const d = Math.hypot(gx, gy);
+    let to = glance;
+    if (d < 700 && performance.now() - mouse.movedAt < 2500) {
+      to = { x: (gx / (d + 90)) * pet.facing, y: gy / (d + 90), roll: 0, head: 1 };
+      glance.next = 0;
+    } else if (time > glance.next) {
+      const rest = Math.random() < 0.4;
+      glance.x = rest ? 0 : Math.random() * 2 - 1;
+      glance.y = rest ? 0 : Math.random() * 0.9 - 0.5;
+      glance.roll = Math.random() < 0.3 ? (Math.random() - 0.5) * 0.24 : 0;
+      glance.head = Math.random() < 0.3 ? 0.2 : 1;
+      glance.next = time + 1.2 + Math.random() * 3;
+      if (Math.random() < 0.25) earFlick = time;
+    }
+    const fast = Math.min(1, dt * 14); const slow = Math.min(1, dt * 5);
+    eyes.x += (to.x - eyes.x) * fast; eyes.y += (to.y - eyes.y) * fast;
+    head.x += (to.x * to.head - head.x) * slow; head.y += (to.y * to.head - head.y) * slow;
+    head.roll += (to.roll - head.roll) * slow;
+  }
+
   function drawZzz(x, y) {
     for (let i = 0; i < 3; i++) {
       const k = ((time * 0.6) + i / 3) % 1;
@@ -1008,6 +1039,7 @@
   window.__deskdebug = {
     perches: () => perches,
     petName: () => info && info.pet.name,
+    looking: () => ({ eyes: eyes.x * pet.facing, head: head.x * pet.facing }), // on screen: -1 left, 1 right
     jumpToWindow: (id) => { const p = perchById(id); if (p) jumpTo({ x: (p.segs[0][0] + p.segs[0][1]) / 2, y: p.y }); return !!p; },
     run: runAction,
     press: () => press && { ...press, samples: press.samples.length },

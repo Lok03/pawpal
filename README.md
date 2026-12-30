@@ -19,6 +19,15 @@ npm start
 A paw icon appears in the menu bar (Mac) or tray (Windows). Use it to change size, put the
 pet to sleep, start at login, or quit. **Cmd/Ctrl + Alt + P** hides or shows the pet.
 
+### As a Mac app
+
+```bash
+npm run build-app
+```
+
+This installs **Desk Pet** in Applications. The app holds its own copy of the pet, so
+quit it and run this again after changing code or pictures here.
+
 ## Playing with it
 
 | Do this | It does this |
@@ -43,6 +52,9 @@ pet to sleep, start at login, or quit. **Cmd/Ctrl + Alt + P** hides or shows the
 - Drop one on her head or on another helper to stack them.
 - Right-click one for: call back, slingshot (aim with the mouse, click to fire), sneeze (blows the others away), burst, or call all back.
 - They nap around her when she sleeps, and one brings her plate at mealtimes.
+
+**Her face is alive**: her eyes, then her head, follow the cursor when it moves nearby. When it
+doesn't, she looks somewhere and holds it, tilts her head, blinks and flicks her ears.
 
 **By itself** she:
 - walks around, tilts her head, sometimes sings or flies;
@@ -99,6 +111,7 @@ See **[ART-GUIDE.md](ART-GUIDE.md)** for what images to make.
 | `walkSpeed` | Pixels per second |
 | `pixelArt` | `true` keeps pixels crisp |
 | `lines` | Things it says in the speech bubble |
+| `live` | Where the head and eyes are in a picture, so they can move. One entry per pose; see the top of `renderer/face.js`. If you replace a picture, update its numbers |
 
 After editing, choose **Reload pet files** in the tray menu.
 
@@ -107,6 +120,7 @@ After editing, choose **Reload pet files** in the tray menu.
 - `main.js` - window, tray, shortcut, saved settings
 - `renderer/engine.js` - behaviour: states, physics, mouse
 - `renderer/looks.js` - how the pet is drawn
+- `renderer/face.js` - makes a flat picture turn its head, look around and blink
 - `renderer/helpers.js` - the little helpers
 - `renderer/radial.js` - the right-click menu
 - `renderer/props.js`, `renderer/sound.js` - cushion, plate, mic, wings and so on; sound effects

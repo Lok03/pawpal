@@ -7,6 +7,7 @@
   "scripts": {
     "start": "electron .",
     "make-demo": "node tools/make-demo-sprites.js",
+    "build-app": "npm run build-helper && tools/build-mac-app.sh",
     "build-helper": "mkdir -p bin && swiftc -O helper/windows.swift -o bin/windows-helper",
     "test": "DESKPET_SNAPSHOT=/tmp/desk-pet-test DESKPET_TEST=tools/test-features.js electron .",
     "test-new": "DESKPET_SNAPSHOT=/tmp/desk-pet-test DESKPET_TEST=tools/test-new.js electron .",

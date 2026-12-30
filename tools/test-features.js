@@ -36,6 +36,15 @@ module.exports = async ({ win, wait, command, switchPet, buildPetMenu, state }) 
   screen.emit('display-metrics-changed'); await wait(500);
   log('still lines up after a display change', same());
 
+  // 0b. the eyes and head follow the cursor, and the picture really changes
+  const lookAt = async (dx, file) => {
+    for (let i = 0; i < 8; i++) { win.webContents.sendInputEvent({ type: 'mouseMove', x: Math.round(p.x + dx + i), y: p.y - 90 }); await wait(100); }
+    await snap(file, p.x, p.y);
+    return js('__deskdebug.looking()');
+  };
+  const left = await lookAt(-110, '0-look-left.png'); const right = await lookAt(300, '0-look-right.png');
+  log('follows the cursor', left.eyes < -0.3 && left.head < -0.3 && right.eyes > 0.3 && right.head > 0.3);
+
   // 1. double-click switches form
   await click(p.x, p.y - 60, 2); await wait(900);
   p = await pet(); await snap('1-morphed.png', p.x, p.y);

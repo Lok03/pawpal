@@ -181,6 +181,7 @@ function createWindow() {
     hasShadow: false,
     skipTaskbar: true,
     alwaysOnTop: true,
+    enableLargerThanScreen: true, // or macOS pushes it below the menu bar and the floor ends up off screen
     acceptFirstMouse: true, // the first click on the pet counts
     ...(process.platform === 'darwin' ? { type: 'panel' } : {}), // clicking it doesn't steal focus
     show: false,

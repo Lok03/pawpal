@@ -12,12 +12,12 @@
 //   size              -> { w, h } unscaled size of the character in px
 //   duration(state)   -> seconds for one-shot poses (land, happy…), or null
 //   draw(ctx, p)      -> draw with the feet at (0, 0)
-//                        p = { state, t, time, facing, gaze, blink, squash, headTilt }
+//                        p = { state, t, time, facing, gaze, turn, roll, ear, open, blink, squash, headTilt }
 //   drawBall(ctx, p)  -> draw the curled-up ball form, bottom at (0, 0)
 //   ballSize          -> diameter of the ball form in px
 //   ready             -> Promise that resolves once images are loaded
 
-/* global window, Image */
+/* global window, Image, drawFace */
 (function () {
   // poses that play once and then return to idle (seconds)
   const ONE_SHOT = {
@@ -304,6 +304,10 @@
           ctx.translate(p.gaze.x * 2, p.gaze.y * 1.5);
           ctx.translate(-px, -py);
           ctx.drawImage(partImgs.head, -ax, -ay, w, h);
+        } else if (def.live && def.live[poseName] && drawFace(ctx, img, -ax, -ay, w, h, def.live[poseName], {
+          turn: p.turn, gaze: p.gaze, roll: m.headRot + p.roll, ear: p.ear, open: p.open,
+        })) {
+          // drawn with a living face, see face.js
         } else {
           if (m.headRot && img === imgs.idle) { ctx.translate(0, -h * 0.5); ctx.rotate(m.headRot * 0.4); ctx.translate(0, h * 0.5); }
           ctx.drawImage(img, -ax, -ay, w, h);
