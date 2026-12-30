@@ -3,10 +3,32 @@
 // so macOS does not ask for Screen Recording permission.
 import Foundation
 import CoreGraphics
+import CoreAudio
 
 let ownPid = Int(CommandLine.arguments.dropFirst().first ?? "0") ?? 0
 var last = ""
 setvbuf(stdout, nil, _IOLBF, 0)
+
+// Only query whether the default output is running. No audio stream is opened.
+if CommandLine.arguments.contains("--output") {
+    func read(_ object: AudioObjectID, _ key: AudioObjectPropertySelector) -> UInt32 {
+        var address = AudioObjectPropertyAddress(mSelector: key, mScope: kAudioObjectPropertyScopeGlobal,
+                                                 mElement: kAudioObjectPropertyElementMain)
+        var value: UInt32 = 0
+        var bytes = UInt32(MemoryLayout<UInt32>.size)
+        let result = AudioObjectGetPropertyData(object, &address, 0, nil, &bytes, &value)
+        return result == noErr ? value : 0
+    }
+    var ticks = 0
+    while getppid() == ownPid {
+        let device = read(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyDefaultOutputDevice)
+        let running = device != 0 && read(device, kAudioDevicePropertyDeviceIsRunningSomewhere) != 0
+        ticks = running ? ticks + 1 : 0
+        if ticks >= 4 { print("playing") }
+        sleep(1)
+    }
+    exit(0)
+}
 
 // Separate, opt-in mode. Query only the aggregate event counter. No event tap,
 // key codes, characters, application names or timestamps leave this process.

@@ -6,12 +6,14 @@
 //
 // Custom helper art takes priority, followed by the pet's own views,
 // then the round procedural fallback for pets without views.
-/* global window, Image, performance */
+/* global window, Image, performance, createFamily, Props, drawFace */
 (function () {
   const G = 2400;
   const MAX = 12;
 
   window.createHelpers = function createHelpers(world) {
+    const family = createFamily(world);
+    const curled = h => world.pet.ball || h.curl > 0;
     let list = [];
     let nextId = 1;
     let target = 0;
@@ -25,7 +27,7 @@
     function halfHeight(h) {
       if (!look.frame) return radius(h);
       const frame = miniFrame(h);
-      return Math.min(world.pet.ball ? radius(h) : 24 * unit(h), radius(h) * frame.height / frame.width);
+      return Math.min(curled(h) ? radius(h) : 24 * unit(h), radius(h) * frame.height / frame.width);
     }
     const byId = (id) => list.find((h) => h.id === id);
     const isFree = (h) => ['idle', 'sleep', 'dizzy', 'grumpy'].includes(h.state) && !h.carry;
@@ -35,6 +37,7 @@
       look = { color: c.helper || c.ball || c.body || '#FFF1DC', outline: c.outline || '#3B2A1E', blush: c.blush || '#FFB3B3', img: null };
       if (def.helper && def.helper.image) { const i = new Image(); i.src = baseUrl + def.helper.image; look.img = i; }
       else look.frame = petLook?.helperFrame;
+      look.live = def.live;
     }
 
     function spawn() {
@@ -46,6 +49,7 @@
         facing: -p.facing, home: (Math.random() < 0.5 ? -1 : 1) * (70 + Math.random() * 220),
         next: 1 + Math.random() * 3, hopCool: 0, pokes: [], gy: null,
       };
+      h.trait = family.traits[(h.id-1)%family.traits.length];
       list.push(h);
       world.sound('helper');
       return h;
@@ -81,7 +85,7 @@
     /* ---------- behaviour ---------- */
     function landOnGround(h) {
       const hard = h.vy > 1300;
-      h.vx = 0; h.vy = 0;
+      h.vx = 0; h.vy = 0; h.spin = false;
       setState(h, hard ? 'dizzy' : 'idle');
       if (hard) world.sound('land');
     }
@@ -142,45 +146,68 @@
 
     function update(dt) {
       const p = world.pet;
+      family.tick(dt,list);
       const petAwake = !['sleep', 'ball', 'curl', 'uncurl', 'yawn'].includes(p.state);
       // keep the right number of helpers out
       spawnTimer -= dt;
-      const out = list.filter((h) => h.state !== 'return').length;
+      const out = list.filter((h) => h.state !== 'return').reduce((n,h)=>n+h.level,0);
       if (spawnTimer <= 0 && petAwake && out < target && !['drag', 'fall', 'jump', 'peek', 'edgewalk', 'fly'].includes(p.state)) {
         spawn(); spawnTimer = 1.3;
       }
       if (out > target) {
-        const extra = list.filter((h) => h.state !== 'return' && h !== grabbed && !h.carry).slice(-(out - target));
-        extra.forEach(recall);
+        let excess = out-target;
+        for (const h of [...list].reverse()) {
+          if (h.state==='return' || h===grabbed || h.carry) continue;
+          if (h.level>excess) { h.level-=excess; break; }
+          excess-=h.level;
+          recall(h);
+          if (!excess) break;
+        }
       }
 
       for (const h of list) {
         h.t += dt; h.hopCool -= dt;
+        if (family.mode !== 'hug') h.hugged = false;
+        if (h.autoRide && (family.mode !== 'ride' || h.state !== 'ride')) {
+          h.autoRide = false;
+          if (h.state === 'ride') { h.on = null; hopToward(h,h.x+80); }
+        }
         switch (h.state) {
           case 'air': physics(h, dt); break;
+          case 'ride': {
+            const q=Math.min(1,h.t/0.48);
+            h.x=h.launchX+(p.x-p.facing*world.halfW()*0.62-h.launchX)*q;
+            h.y=h.launchY+(p.y-world.petH()*0.36-h.launchY)*q-52*s()*4*q*(1-q);
+            break;
+          }
           case 'idle': {
             if (h.gy != null && !world.perches().some((w) => Math.abs(w.y - h.gy) < 1 && w.segs.some(([a, b]) => h.x > a && h.x < b))) {
               setState(h, 'air'); h.gy = null; break; // the window it stood on went away
             }
             if (!petAwake && p.state === 'sleep') {
               // gather round and nap next to the pet
-              const spot = p.x + h.home * 0.45;
+              const sc = world.screen(), gap = 34*s();
+              const spot = Math.max(sc.left+gap/2, Math.min(sc.right-gap/2,
+                p.x + (h.slot%2 ? 1:-1)*(world.halfW()+gap*(0.45+Math.floor(h.slot/2)))));
               if (Math.abs(spot - h.x) > 20 && h.gy == null && p.y >= world.screen().floor - 1) hopToward(h, spot, 0.8);
               else setState(h, 'sleep');
               break;
             }
             const md = Math.hypot(world.mouse.x - h.x, world.mouse.y - (h.y - halfHeight(h)));
             if (world.quiet()) { h.next = h.t + 1; break; }
+            if (family.idle(h,list,hopToward,setState)) break;
+            if (world.still()) break;
             if (md < 50 && h.hopCool <= 0) { h.hopCool = 5; h.vy = -260; h.vx = 0; setState(h, 'air'); break; }
             if (h.t > h.next) {
-              h.next = 1.5 + Math.random() * 4;
-              if (Math.random() < 0.15) { setState(h, 'nap'); break; }
-              const home = p.x + h.home;
-              hopToward(h, Math.abs(home - h.x) > 40 ? home : h.x + (Math.random() - 0.5) * 120);
+              h.next = h.trait === 'Energetic' ? 0.65 : 1.5 + Math.random()*4;
+              if (Math.random() < (h.trait === 'Sleepy' ? 0.58 : 0.08)) { setState(h, 'nap'); break; }
+              if (!p.ball && look.frame && Math.random()<0.14) h.curl = 3.5;
+              const home = family.destination(h,list);
+              hopToward(h, Math.abs(home - h.x) > 40 ? home : h.x + (Math.random() - 0.5) * 120, h.trait === 'Energetic' ? 1.45 : 1);
             }
             break;
           }
-          case 'nap': if (h.t > 4 || Math.hypot(world.mouse.x - h.x, world.mouse.y - h.y) < 60) setState(h, 'idle'); break;
+          case 'nap': if (family.mode || h.t > 4 || Math.hypot(world.mouse.x - h.x, world.mouse.y - h.y) < 60) setState(h, 'idle'); break;
           case 'sleep': if (petAwake) setState(h, 'idle'); break;
           case 'stacked': {
             const b = baseOf(h);
@@ -213,7 +240,7 @@
             const c = h.carry;
             if (!c || c.tx == null) { h.carry = null; setState(h, 'idle'); break; }
             if (Math.abs(c.tx - h.x) < 8 && h.vy === 0) { if (c.onArrive) { c.onArrive(h); c.onArrive = null; if (h.carry === c) h.carry = null; } break; }
-            if (h.t > 0.35) { setState(h, 'carry'); h.vy = -200; h.vx = Math.max(-140, Math.min(140, (c.tx - h.x) * 2)); h.facing = Math.sign(h.vx) || h.facing; }
+            if (h.t > 0.21 && h.vy === 0) { setState(h, 'carry'); h.vy = -225; h.vx = Math.max(-290, Math.min(290, (c.tx - h.x) * 5.5)); h.facing = Math.sign(h.vx) || h.facing; }
             if (h.vy !== 0 || h.y < world.screen().floor) {
               h.vy += G * dt; h.x += h.vx * dt; h.y += h.vy * dt;
               if (h.y >= (h.carry.gy || world.screen().floor)) { h.y = h.carry.gy || world.screen().floor; h.vy = 0; h.vx = 0; }
@@ -229,7 +256,7 @@
     /* ---------- drawing ---------- */
     function miniFrame(h) {
       let pose = 'idle';
-      if (world.pet.ball) pose = 'ball';
+      if (curled(h)) pose = 'ball';
       else if (h.state === 'nap' || h.state === 'sleep') pose = 'sleep';
       else if (h.state === 'drag' || h.state === 'aim') pose = 'drag';
       else if (h.state === 'air' && !h.spin) pose = 'happy';
@@ -243,25 +270,45 @@
       return h.state === 'air' ? h.facing : Math.abs(dx) > 80 ? Math.sign(dx) : 0;
     }
 
-    function drawMini(ctx, h, height) {
+    function drawMini(ctx, h, height, time) {
       const frame = miniFrame(h);
       const k = height / frame.height;
       const w = frame.width * k;
       ctx.save();
       if (miniDirection(h) < 0) ctx.scale(-1, 1);
       ctx.imageSmoothingQuality = 'high';
-      ctx.drawImage(frame, -w / 2, -frame.height * k, w, frame.height * k);
+      const cfg = look.live?.['idle/' + Math.abs(miniDirection(h))];
+      const blink = (time + h.id*1.63) % (3.2 + (h.id%5)*0.49);
+      const live = cfg && !curled(h) && ['idle','stacked','grumpy','dizzy'].includes(h.state) && blink<0.18;
+      if (!live || !drawFace(ctx,frame,-w/2,-height,w,height,cfg,{
+        gaze:{x:0,y:0}, turn:{x:0,y:0}, roll:0, ear:0, open:Math.abs(blink-0.09)/0.09,
+      })) ctx.drawImage(frame, -w/2,-height,w,height);
       ctx.restore();
     }
 
-    function draw(ctx, dpr, time) {
+    function draw(ctx, dpr, time, behind=false) {
       for (const h of list) {
+        const back = h.state==='ride' || (family.mode==='hide' && !h.carry && ['idle','air'].includes(h.state));
+        if (back !== behind) continue;
         const r = radius(h);
         const ry = halfHeight(h);
         ctx.save();
         ctx.setTransform(dpr, 0, 0, dpr, h.x * dpr, h.y * dpr);
+        if (!h.on && !['ride','drag','return','aim'].includes(h.state)) {
+          const ground = h.gy ?? world.screen().floor;
+          Props.shadow(ctx,0,ground-h.y,r,(ground-h.y)/s());
+        }
+        if (h.sway && h.state === 'idle') ctx.rotate(h.sway);
+        if (h.state === 'idle' && h.t < 0.22) ctx.scale(1,1-0.1*Math.sin(Math.PI*h.t/0.22));
+        if (curled(h) && h.state==='air' && !h.spin) {
+          ctx.translate(0,-ry); ctx.rotate(Math.sign(h.vx)*Math.PI*2*Math.min(1,h.t/0.24)); ctx.translate(0,ry);
+        }
         let sy = 1;
-        if (h.state === 'idle' || h.state === 'sleep' || h.state === 'nap') sy = 1 + 0.04 * Math.sin(time * 3 + h.id);
+        if (h.state === 'idle' || h.state === 'sleep' || h.state === 'nap') sy = 1 + 0.028 * Math.sin(time * (h.state==='idle'?2.6:1.7) + h.id);
+        if (h.state==='air' && !h.spin && !curled(h)) {
+          ctx.rotate(Math.max(-0.13,Math.min(0.13,h.vx/1500)));
+          sy=1+Math.min(0.08,Math.abs(h.vy)/6000);
+        }
         if (h.state === 'air' && h.spin) {
           ctx.translate(0, -ry);
           ctx.rotate(h.t * 12 * Math.sign(h.vx || 1));
@@ -272,7 +319,23 @@
         if (h.state === 'drag') sy = 1.15;
         ctx.scale(1 / Math.sqrt(sy), sy);
         if (look.frame) {
-          drawMini(ctx, h, 2 * ry);
+          drawMini(ctx, h, 2 * ry, time);
+          if (h.state==='idle' && world.home() && !family.mode && !world.quiet()) {
+            const spot=h.slot%6;
+            if (Math.abs(h.x-world.home().spots[spot])<22*s()) {
+              if (spot===2) Props.plate(ctx,0,-ry*0.35,r/48,Math.sin(time*2)>0);
+              if (spot===3) Props.keyboard(ctx,0,-ry*0.25,r/48,[Math.floor(time*4)%30]);
+            }
+          }
+          if (h.state==='dizzy' || h.state==='grumpy') Props.float(ctx,h.state==='dizzy'?'✦':'💢',Math.sin(time*8)*r*0.6,-2*ry-5,11,1);
+          if (world.pet.state==='type' && h.state==='idle' && !curled(h)) Props.keyboard(ctx,0,-ry*0.18,r/48,world.lit());
+          if (family.mode==='pairs' && h.slot%2===0 && h.state==='idle') {
+            const partner=list[h.slot+1];
+            if (partner?.state==='idle' && Math.abs(partner.x-h.x)<42*s() && Math.abs(partner.y-h.y)<3) {
+              ctx.strokeStyle='#a36b53';ctx.lineCap='round';ctx.lineWidth=4*s();
+              ctx.beginPath();ctx.moveTo(r*0.42,-ry*0.55);ctx.lineTo(partner.x-h.x-r*0.4,-ry*0.55);ctx.stroke();
+            }
+          }
         } else if (look.img && look.img.complete && look.img.naturalWidth) {
           const k = look.img.naturalHeight / look.img.naturalWidth;
           ctx.drawImage(look.img, -r, -2 * r * k, 2 * r, 2 * r * k);
@@ -356,6 +419,7 @@
       h.pokes = h.pokes.filter((t) => now - t < 2500); h.pokes.push(now);
       if (h.pokes.length >= 5) { h.pokes = []; setState(h, 'grumpy'); return; }
       if (['sleep', 'nap'].includes(h.state)) { setState(h, 'idle'); return; }
+      if (h.state === 'ride') { h.autoRide=false; hopToward(h,h.x+100); return; }
       if (h.state === 'aim') return;
       if (h.state === 'idle' || h.state === 'stacked') {
         if (h.state === 'stacked') { h.on = null; }
@@ -369,6 +433,7 @@
       const n = h.level; h.level = 1;
       for (let i = 1; i < n; i++) {
         const o = { ...h, id: nextId++, level: 1, pokes: [], on: null };
+        o.trait = family.traits[(o.id-1)%family.traits.length];
         o.vx = (i / n - 0.5) * 900; o.vy = -500 - Math.random() * 200; o.state = 'air'; o.t = 0; o.spin = true;
         list.push(o);
       }
@@ -401,10 +466,11 @@
 
     return {
       update, draw, at, grab, dragTo, release, click, burst, recall, recallAll, aim, fire, sneeze,
-      deliver, takeAway, setLook,
+      deliver, takeAway, setLook, family, height: h => 2*halfHeight(h),
+      toggleBall(h) { h.curl = h.curl > 0 ? 0 : 8; },
       setTarget(n) { target = Math.max(0, Math.min(MAX, n)); },
       get target() { return target; },
-      count: () => list.filter((h) => h.state !== 'return').length,
+      count: () => list.reduce((n,h)=>n+(h.state==='return'?0:h.level),0),
       list: () => list,
       isAiming: () => list.find((h) => h.state === 'aim') || null,
       MAX,

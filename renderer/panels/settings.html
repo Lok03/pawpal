@@ -16,6 +16,13 @@
     <div class="row"><label for="helpers">Little helpers<div class="hint">Small friends that hop around her (0–12)</div></label><input id="helpers" type="range" min="0" max="12" step="1"><span class="val" id="helpersV"></span></div>
   </div>
 
+  <h2>Friendship</h2>
+  <div class="card">
+    <div class="row"><label for="bond">Time together<div id="level" class="hint"></div></label><progress id="bond" max="30"></progress></div>
+    <div class="row"><label for="outfit">Accessories<div class="hint">Auto adds a nightcap from 11 pm to 6 am</div></label>
+      <select id="outfit"><option value="auto">Auto</option><option value="plain">None</option><option value="bow">Peach bow</option><option value="night">Nightcap</option><option value="crown" id="crown">Gold crown</option></select></div>
+    <div class="row"><label for="dance">Dance with audio<div class="hint">Mac output activity only. Also reacts to videos and calls. No audio is recorded.</div></label><input id="dance" type="checkbox"></div>
+  </div>
   <h2>Behaviour</h2>
   <div class="card">
     <div class="row"><label for="activity">How lively<div class="hint">Calm ←→ always up to something</div></label><input id="activity" type="range" min="0" max="100" step="5"><span class="val" id="activityV"></span></div>

@@ -77,7 +77,9 @@
 
     // keep the whole arc on screen; flip it below the pet when she's near the top
     const cx = clamp(petX, RX + PILL.w / 2 + 8, window.innerWidth - RX - PILL.w / 2 - 8);
-    const cy = cx === petX ? petY : petY - 70;
+    const swing = (items.length-1)*STEP/2;
+    const reach = Math.max(0, -Math.cos(swing)*RY);
+    const cy = clamp(cx === petX ? petY : petY - 70, 32 + reach, window.innerHeight-32-reach);
     const up = cy - RY - PILL.h > 0 ? -1 : 1;
     items.forEach((it, i) => {
       const a = (i - (items.length - 1) / 2) * STEP;

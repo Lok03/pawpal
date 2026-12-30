@@ -60,9 +60,21 @@
     c.save();
     // Conceal the resting arms while preserving the legs and head.
     c.beginPath();
-    c.rect(-w, -height - 20, 2*w, height + shoulder + 23);
-    c.rect(-17, shoulder, 34, -shoulder);
-    c.rect(-w, (bunny ? 305 : 330)*k-height, 2*w, height);
+    c.moveTo(-w,-height-22);
+    c.lineTo(w,-height-22);
+    c.lineTo(w,shoulder);
+    c.lineTo(bunny ? 20 : 38,shoulder);
+    c.quadraticCurveTo(bunny ? 17 : 34,shoulder+11,17,shoulder+18);
+    c.lineTo(bunny ? 25 : 17, bunny ? -8 : -38);
+    c.lineTo(w,bunny ? -8 : -38);
+    c.lineTo(w,4);
+    c.lineTo(-w,4);
+    c.lineTo(-w,bunny ? -8 : -38);
+    c.lineTo(bunny ? -25 : -17,bunny ? -8 : -38);
+    c.lineTo(-17,shoulder+18);
+    c.quadraticCurveTo(bunny ? -17 : -34,shoulder+11,bunny ? -20 : -38,shoulder);
+    c.lineTo(-w,shoulder);
+    c.closePath();
     c.clip();
     const dh = height - nod + Math.sin(p.time*2.5)*0.75;
     if (!drawFace(c,frame,-w/2,-dh,w,dh,cfg,{
@@ -76,6 +88,11 @@
       oval(c, 0, lap - 2, 20, 11, '#e4ad91');
       for(let i=-12;i<=12;i+=4) oval(c,i,lap-2,0.65,7,'#edbfa8');
     }
+    if (singing || chew>0.2) {
+      const opening=singing ? (beat+1)*0.5 : chew;
+      oval(c,bunny?2:3,mouth,3.1,0.55+opening*2.1,'#763c36');
+      if (opening>0.5) oval(c,bunny?2:3,mouth+1,1.8,0.8,'#ee9384');
+    }
     if (singing) {
       arm(c,frame,bunny,-1,-30,shoulder-6+beat*8,shoulder);
       const mx = 10 + 2 * beat;
@@ -84,9 +101,9 @@
     } else if (eating) {
       const start = ease(t / 0.4), end = ease((t - 5.42) / 0.58);
       const carried = start - end;
-      const x = (p.meal.x - p.meal.origin) * (1-carried);
-      const y = lap * carried - 8 * Math.sin(Math.PI * carried);
-      Props.plate(c,x,y,1,false);
+      const x = p.meal.offset * (1-carried);
+      const y = lap * carried - (p.meal.handoff || 0)*(1-start) - 8 * Math.sin(Math.PI * carried);
+      Props.plate(c,x,y,0.7+0.3*start,false);
       for (let i=0;i<5;i++) {
         if (i < p.meal.bites || (i === bite && lift > 0)) continue;
         cake(c,x+(i-2)*8,y-4-(i%2)*4,i);

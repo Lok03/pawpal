@@ -27,6 +27,7 @@ const DEFAULT_SETTINGS = {
   helpers: 3,               // little helpers out at once (0-12)
   activity: 50,             // 0 = calm, 100 = always up to something
   sound: { on: false, volume: 0.5 },
+  outfit: 'auto', dance: false, bond: 0,
   typeAlong: process.platform === 'darwin' ? 'active' : 'off',         // off | active (while you type) | always
   showInFullscreen: false,  // stay visible over full-screen apps and videos
   quiet: false,             // no sounds, nothing by itself; ends when the app restarts
@@ -42,6 +43,11 @@ state.settings = {
   reminders: { ...DEFAULT_SETTINGS.reminders, ...(state.settings || {}).reminders },
   sound: { ...DEFAULT_SETTINGS.sound, ...(state.settings || {}).sound },
 };
+// Enable the requested typing link once for upgrades from the old idle-time detector.
+if (process.platform === 'darwin' && !state.settings.rhythmVersion) {
+  state.settings.rhythmVersion = 1;
+  if (state.settings.typeAlong === 'off') state.settings.typeAlong = 'active';
+}
 state.settings.quiet = false;
 state.notes = { alarms: [], todos: [], focus: null, ...state.notes };
 function saveState() {
@@ -167,7 +173,20 @@ function checkFullscreen() {
 
 // Start sampling only when the user has selected a typing mode.
 let rhythm = null;
+let playback = null;
 function syncRhythm() {
+  const watchAudio = process.platform === 'darwin' && !state.settings.quiet && state.settings.dance;
+  if (!watchAudio && playback) { playback.kill(); playback = null; }
+  if (watchAudio && !playback) {
+    const child = spawn(path.join(__dirname, 'bin', 'windows-helper'),
+      [String(process.pid), '--output'], { stdio: ['ignore', 'pipe', 'ignore'] });
+    playback = child;
+    require('node:readline').createInterface({ input: child.stdout }).on('line', line => {
+      if (child === playback && line === 'playing') command('music', true);
+    });
+    child.on('error', e => console.warn('Playback check unavailable', e.message));
+    child.on('close', () => { if (playback === child) playback = null; });
+  }
   const enabled = process.platform === 'darwin' && !state.settings.quiet
     && ['active', 'always'].includes(state.settings.typeAlong);
   if (!enabled) {
@@ -582,6 +601,11 @@ ipcMain.handle('finder:copy', (_e, p) => { if (insideRoots(p)) clipboard.writeTe
 
 /* ---------- messages from the page ---------- */
 ipcMain.handle('pet:get-info', () => petInfo());
+ipcMain.on('pet:bond', event => {
+  if (event.sender !== win?.webContents) return;
+  state.settings.bond = Math.min(9999, state.settings.bond + 1);
+  saveState(); sendPanels();
+});
 ipcMain.on('pet:typing', (event, mode) => {
   if (event.sender === win?.webContents && ['off', 'active', 'always'].includes(mode)) setSetting('typeAlong', mode);
 });
@@ -617,7 +641,7 @@ if (!app.requestSingleInstanceLock()) {
     buildTray();
     startWindowHelper();
     syncRhythm();
-    app.on('will-quit', () => rhythm?.kill());
+    app.on('will-quit', () => { rhythm?.kill(); playback?.kill(); });
     globalShortcut.register(HIDE_SHORTCUT, toggleVisible);
     globalShortcut.register(FIND_SHORTCUT, () => openPanel('finder'));
     // seconds since you last touched the mouse or keyboard

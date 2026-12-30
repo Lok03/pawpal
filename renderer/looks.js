@@ -17,7 +17,7 @@
 //   ballSize          -> diameter of the ball form in px
 //   ready             -> Promise that resolves once images are loaded
 
-/* global window, Image, drawFace */
+/* global window, Image, drawFace, drawActivity */
 (function () {
   // poses that play once and then return to idle (seconds)
   const ONE_SHOT = {
@@ -33,8 +33,8 @@
     switch (state) {
       case 'idle':
       case 'type': {
-        m.sy = 1 + 0.025 * Math.sin(time * 2.4);
-        m.sx = 1 - (m.sy - 1) * 0.8;
+        m.sy = 1 + 0.012 * Math.sin(time * 2.4);
+        m.sx = 1 - (m.sy - 1) * 0.5;
         if (state === 'type') m.dy = -Math.abs(Math.sin(time * 14)) * 1.5;
         break;
       }
@@ -124,7 +124,11 @@
         m.sx = Math.max(0.06, Math.abs(Math.cos(Math.PI * Math.min(t / 0.7, 1))));
         break;
       }
-      case 'fly': { m.rot = 0.07 * Math.sin(time * 3); m.sy = 1.04; break; }
+      case 'fly': {
+        const flap = Math.sin(t*14);
+        m.rot = 0.08*Math.sin(t*3); m.sy = 1.02+0.015*flap;
+        m.dy=2*flap; m.headRot=-0.06*Math.sin(t*3-0.4); break;
+      }
       case 'sing': { m.rot = 0.09 * Math.sin(time * 3.2); m.sy = 1 + 0.03 * Math.sin(time * 6.4); m.headRot = 0.1 * Math.sin(time * 3.2); break; }
       case 'curl':
       case 'uncurl': {
@@ -327,6 +331,9 @@
         const top = look.size.h * 0.95 / ratio;
         const offset = (pickup.liftHeights[i] - top) * Math.min(1, t / 0.18);
         ctx.translate(0, offset - 3 * Math.sin(t * 6));
+        const stretch=0.025*Math.sin(t*9)*Math.exp(-1.8*t);
+        ctx.translate(0,-pickup.liftHeights[i]);
+        ctx.scale(1-stretch,1+stretch); ctx.translate(0,pickup.liftHeights[i]);
         ctx.drawImage(lift[i], -pickup.gripX[i], -417);
       } else if (p.state === 'fall') {
         // Skip the launch on a quiet release. Hold the apex until descent.
@@ -422,12 +429,17 @@
       const lift = Math.sin(Math.PI * u) ** 2;
       ctx.save();
       if (!p.morphing) ctx.translate(0, -18 * lift);
-      if (u < 0.58) {
+      if (u < 0.64) {
+        ctx.save();
+        ctx.globalAlpha *= Math.min(1,(0.64-u)/0.12);
         const size = height + (ball - height) * ease;
         ctx.scale(1 + 0.32 * ease, 1);
         drawView(ctx, 'idle', p.view ?? 0, size, look.size.w, p, { headRot: 0 });
-      } else {
-        const bounce = Math.sin(Math.PI * (u - 0.58) / 0.42);
+        ctx.restore();
+      }
+      if (u>0.52) {
+        ctx.globalAlpha *= Math.min(1,(u-0.52)/0.12);
+        const bounce = Math.sin(Math.PI * (u - 0.52) / 0.48);
         ctx.scale(1 + 0.08 * bounce, 1 - 0.08 * bounce);
         drawView(ctx, 'ball', 0, ball, ball);
       }
