@@ -40,8 +40,9 @@ quit it and run this again after changing code or pictures here.
 | Put it down gently | Turns round |
 | Put it down gently on top of a window | Sits on that window and moves with it |
 | Put it down at the left or right screen edge | Hides with just the head peeking out; click to bring it back |
+| Drag it past the edge towards another monitor | Moves to that screen, helpers too. Comes back if you unplug it |
 | Hold Ctrl and scroll on it (or pinch on a trackpad) | Bigger or smaller |
-| **Right-click** | Fan menu: sleep, change form, actions, helpers, petting hand and more |
+| **Right-click** | Menu of colourful pills: sleep, change form, petting hand, actions, helpers, ball form, More |
 | **Middle-click** | Petting hand 🖐️: rub her head for hearts, press down to squash her (a helper pops out), push sideways to tilt her head, pull up to lift. Middle-click again to stop |
 
 **Ball form**: she curls up into a ball. Click to bounce, double-click to unfold.
@@ -65,8 +66,13 @@ doesn't, she looks somewhere and holds it, tilts her head, blinks and flicks her
 
 She hides by herself when a full-screen app or video is in front.
 
+**Quiet mode** (right-click → More, or the paw menu) is for videos and meetings: no sounds, and she
+does nothing by herself. Your reminders still show. It ends when she restarts.
+
+**Bedtime** (Settings): she says good night, then stops water and stretch reminders until 5:00.
+
 **Notes**:
-- Up to 3 alarms. Type them naturally: `10m tea`, `15:00 meeting`, `3pm call`, `明天下午3点 开会`.
+- Up to 6 alarms. Type them naturally: `10m tea`, `15:00 meeting`, `every day 9:00 vitamins`, `每天 17:00 接放学`, `3pm call`, `明天下午3点 开会`, `半小时后 休息`.
 - Up to 3 to-dos. Pin one to show it in a little cloud above her head.
 - A focus timer with a countdown cloud.
 - An end-of-workday countdown (Settings) in the last hour.
@@ -128,5 +134,6 @@ After editing, choose **Reload pet files** in the tray menu.
 - `lib/parse-time.js` - understands "10m tea", "3pm", "明天下午3点"; `lib/finder.js` - local file index
 - `helper/windows.swift` → `bin/windows-helper` - tells the pet where other windows are (Mac only). It reads only window positions, never titles or content
 - `tools/make-demo-sprites.js` - regenerates the demo art and tray icons
+- `npm run test-time` - automated check of how typed reminders are understood
 - `npm test` - automated check of forms, sitting on windows, edge peeking and the menu
 - `npm run test-new` - automated check of helpers, poses, ball, menu, notes and panels

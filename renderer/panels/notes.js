@@ -31,7 +31,7 @@ function render() {
     const rm = el('button', { className: 'icon', textContent: '✕', title: 'Remove' });
     rm.onclick = () => panel.removeAlarm(a.id);
     al.append(el('div', { className: 'row' },
-      el('span', { className: 'when', textContent: when(a.at) }),
+      el('span', { className: 'when', textContent: `${a.daily ? '🔁 ' : ''}${when(a.at)}`, title: a.daily ? 'Every day' : '' }),
       el('span', { className: 'grow', textContent: a.text }),
       el('span', { className: 'hint', textContent: `in ${left(a.at - Date.now())}` }),
       rm));

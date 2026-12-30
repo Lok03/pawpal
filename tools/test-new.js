@@ -65,10 +65,10 @@ module.exports = async ({ win, wait, command, switchPet, state, openPanel, panel
   await wait(500);
   log('radial open', await js('Radial.isOpen()'));
   log('radial items', await js('[...document.querySelectorAll(".radial-btn .lb")].map(e => e.textContent)'));
-  await snap('n07-radial.png', 520, 420, -40);
+  await snap('n07-radial.png', 700, 420, 0);
   await js('[...document.querySelectorAll(".radial-btn")].find(b => b.textContent.includes("Actions")).click()'); await wait(400);
-  log('actions sub-menu', await js('[...document.querySelectorAll(".radial-btn .lb")].map(e => e.textContent)'));
-  await snap('n08-radial-actions.png', 560, 440, -40);
+  log('actions sub-menu', await js('[...document.querySelectorAll(".radial-item .lb")].map(e => e.textContent)'));
+  await snap('n08-radial-actions.png', 1240, 440, 0);
   await js('document.dispatchEvent(new KeyboardEvent("keydown", {key: "Escape"}))'); await wait(200);
   log('radial closed by Esc', !(await js('Radial.isOpen()')));
 

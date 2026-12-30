@@ -47,7 +47,7 @@
       // the middle of the face is nearest to you, so it moves the most
       vec2 n = (q - head.xy) / head.zw;
       float near = max(0.0, 1.0 - dot(n, n));
-      q -= turn * head.zw * vec2(0.17, 0.11) * near * near;
+      q -= turn * head.zw * vec2(0.25, 0.16) * near * near;
       color = look(q);
       // blinking squeezes the eye to a soft curved line and fills the rest with skin
       for (int i = 0; i < 2; i++) {

@@ -163,6 +163,7 @@
               break;
             }
             const md = Math.hypot(world.mouse.x - h.x, world.mouse.y - (h.y - radius(h)));
+            if (world.quiet()) { h.next = h.t + 1; break; }
             if (md < 50 && h.hopCool <= 0) { h.hopCool = 5; h.vy = -260; h.vx = 0; setState(h, 'air'); break; }
             if (h.t > h.next) {
               h.next = 1.5 + Math.random() * 4;

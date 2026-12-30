@@ -10,13 +10,14 @@ function show(s) {
   $('helpers').value = st.helpers; $('helpersV').textContent = st.helpers;
   $('activity').value = st.activity; $('activityV').textContent = st.activity;
   $('stayPut').checked = !!st.stayPut;
+  $('quiet').checked = !!st.quiet;
   $('windowJumps').value = st.windowJumps;
   $('sleepWhenAway').checked = !!st.sleepWhenAway;
   $('typeAlong').value = st.typeAlong;
   $('soundOn').checked = !!st.sound.on;
   $('volume').value = Math.round(st.sound.volume * 100); $('volumeV').textContent = `${Math.round(st.sound.volume * 100)}%`;
   for (const k of ['water', 'stretch', 'meals']) $(`r-${k}`).checked = !!st.reminders[k];
-  if (document.activeElement !== $('offWork')) $('offWork').value = st.offWork || '';
+  for (const k of ['offWork', 'bedtime']) if (document.activeElement !== $(k)) $(k).value = st[k] || '';
   $('showInFullscreen').checked = !!st.showInFullscreen;
   $('openAtLogin').checked = !!s.openAtLogin;
 }
@@ -28,15 +29,17 @@ $('scale').onchange = (e) => set('scale', e.target.value / 100);
 $('helpers').oninput = (e) => { $('helpersV').textContent = e.target.value; set('helpers', Number(e.target.value)); };
 $('activity').oninput = (e) => { $('activityV').textContent = e.target.value; };
 $('activity').onchange = (e) => set('activity', Number(e.target.value));
-for (const k of ['stayPut', 'sleepWhenAway', 'showInFullscreen', 'openAtLogin']) $(k).onchange = (e) => set(k, e.target.checked);
+for (const k of ['quiet', 'stayPut', 'sleepWhenAway', 'showInFullscreen', 'openAtLogin']) $(k).onchange = (e) => set(k, e.target.checked);
 for (const k of ['windowJumps', 'typeAlong']) $(k).onchange = (e) => set(k, e.target.value);
 $('soundOn').onchange = (e) => set('sound.on', e.target.checked);
 $('volume').oninput = (e) => { $('volumeV').textContent = `${e.target.value}%`; };
 $('volume').onchange = (e) => set('sound.volume', e.target.value / 100);
 $('test').onclick = () => panel.testSound();
 for (const k of ['water', 'stretch', 'meals']) $(`r-${k}`).onchange = (e) => set(`reminders.${k}`, e.target.checked);
-$('offWork').onchange = (e) => set('offWork', e.target.value);
-$('offWorkClear').onclick = () => { $('offWork').value = ''; set('offWork', ''); };
+for (const k of ['offWork', 'bedtime']) {
+  $(k).onchange = (e) => set(k, e.target.value);
+  $(`${k}Clear`).onclick = () => { $(k).value = ''; set(k, ''); };
+}
 
 panel.get().then(show);
 panel.onState(show);

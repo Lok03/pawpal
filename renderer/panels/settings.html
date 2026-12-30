@@ -19,6 +19,7 @@
   <h2>Behaviour</h2>
   <div class="card">
     <div class="row"><label for="activity">How lively<div class="hint">Calm ←→ always up to something</div></label><input id="activity" type="range" min="0" max="100" step="5"><span class="val" id="activityV"></span></div>
+    <div class="row"><label for="quiet">Quiet mode<div class="hint">No sounds and nothing by herself, for videos and meetings. Your reminders still show. Ends when she restarts</div></label><input id="quiet" type="checkbox"></div>
     <div class="row"><label for="stayPut">Stay put (no wandering or jumping)</label><input id="stayPut" type="checkbox"></div>
     <div class="row"><label for="windowJumps">Jump onto windows</label>
       <select id="windowJumps"><option value="off">Off</option><option value="rarely">Rarely</option><option value="sometimes">Sometimes</option><option value="often">Often</option></select></div>
@@ -39,6 +40,7 @@
     <div class="row"><label for="r-stretch">Stand up and stretch (every hour)</label><input id="r-stretch" type="checkbox"></div>
     <div class="row"><label for="r-meals">Meal times (12:00 and 18:30)<div class="hint">A helper brings her a plate</div></label><input id="r-meals" type="checkbox"></div>
     <div class="row"><label for="offWork">End of my workday<div class="hint">Countdown cloud in the last hour</div></label><input id="offWork" type="time"><button id="offWorkClear" class="icon" title="Turn off">✕</button></div>
+    <div class="row"><label for="bedtime">Bedtime<div class="hint">She says good night, then no water or stretch reminders until 5:00</div></label><input id="bedtime" type="time"><button id="bedtimeClear" class="icon" title="Turn off">✕</button></div>
   </div>
 
   <h2>Screen</h2>

@@ -16,7 +16,7 @@ const PETS_DIR = path.join(__dirname, 'pets');
 const STATE_FILE = path.join(app.getPath('userData'), 'state.json');
 const HIDE_SHORTCUT = 'CommandOrControl+Alt+P';
 const FIND_SHORTCUT = 'CommandOrControl+Alt+F';
-const MAX_ALARMS = 3;
+const MAX_ALARMS = 6;
 const MAX_TODOS = 3;
 
 const DEFAULT_SETTINGS = {
@@ -29,6 +29,8 @@ const DEFAULT_SETTINGS = {
   sound: { on: false, volume: 0.5 },
   typeAlong: 'off',         // off | active (while you type) | always
   showInFullscreen: false,  // stay visible over full-screen apps and videos
+  quiet: false,             // no sounds, nothing by itself; ends when the app restarts
+  bedtime: '',              // "23:00": says good night, then no water/stretch reminders until 5:00
   offWork: '',              // "18:00": countdown cloud in the last hour of the day
 };
 
@@ -40,6 +42,7 @@ state.settings = {
   reminders: { ...DEFAULT_SETTINGS.reminders, ...(state.settings || {}).reminders },
   sound: { ...DEFAULT_SETTINGS.sound, ...(state.settings || {}).sound },
 };
+state.settings.quiet = false;
 state.notes = { alarms: [], todos: [], focus: null, ...state.notes };
 function saveState() {
   try { fs.writeFileSync(STATE_FILE, JSON.stringify(state, null, 2)); } catch {}
@@ -75,11 +78,16 @@ function formsOf(pet) {
 }
 
 /* ---------- screen ---------- */
+// The monitor she's on. Back to the main one if hers is unplugged.
+function petDisplay() {
+  return screen.getAllDisplays().find((d) => d.id === state.display) || screen.getPrimaryDisplay();
+}
 function screenInfo() {
-  const d = screen.getPrimaryDisplay();
+  const d = petDisplay();
   const b = d.bounds;
   const wa = d.workArea; // excludes the menu bar / Dock / taskbar
   return {
+    id: d.id,
     bounds: b,
     // all in window (CSS px) coordinates
     floor: wa.y + wa.height - b.y,
@@ -87,6 +95,10 @@ function screenInfo() {
     right: wa.x + wa.width - b.x,
     top: wa.y - b.y,
   };
+}
+
+function artOf(name) {
+  try { const p = loadPet(name); return p.def.image ? p.baseUrl + p.def.image : null; } catch { return null; }
 }
 
 function petInfo() {
@@ -97,8 +109,9 @@ function petInfo() {
     console.error(`Could not load pet "${state.pet}":`, e.message);
     pet = loadPet('mochi');
   }
+  const forms = formsOf(pet);
   return {
-    pet, forms: formsOf(pet), screen: screenInfo(), savedX: state.x, scale: state.scale, settings: state.settings,
+    pet, forms, formArt: Object.fromEntries(forms.map((f) => [f, artOf(f)])), screen: screenInfo(), savedX: state.x, scale: state.scale, settings: state.settings,
   };
 }
 
@@ -123,7 +136,7 @@ function subtract(segs, [a, b]) {
 // From front-to-back window rectangles (screen coords), work out which parts of
 // each window's top edge can be seen, i.e. where the pet could sit.
 function perches(wins) {
-  const d = screen.getPrimaryDisplay();
+  const d = petDisplay();
   const b = d.bounds; const wa = d.workArea;
   const res = [];
   wins.forEach((w, i) => {
@@ -144,7 +157,7 @@ function perches(wins) {
 
 // a window exactly covering the screen (a full-screen app, video or game) hides the pet
 function checkFullscreen() {
-  const b = screen.getPrimaryDisplay().bounds;
+  const b = petDisplay().bounds;
   const full = !state.settings.showInFullscreen
     && lastWindows.some((w) => w.x === b.x && w.y === b.y && w.w === b.width && w.h === b.height);
   if (full === fullscreenHidden || !win) return;
@@ -170,6 +183,13 @@ function startWindowHelper() {
 }
 
 /* ---------- the overlay window ---------- */
+function refit() {
+  if (!win) return;
+  win.setBounds(screenInfo().bounds);
+  sendInfo();
+  send('pet:windows', perches(lastWindows));
+}
+
 function createWindow() {
   const { bounds } = screenInfo();
   win = new BrowserWindow({
@@ -200,12 +220,6 @@ function createWindow() {
   });
   if (process.env.DESKPET_SNAPSHOT) selfTest(process.env.DESKPET_SNAPSHOT);
 
-  const refit = () => {
-    if (!win) return;
-    win.setBounds(screenInfo().bounds);
-    sendInfo();
-    send('pet:windows', perches(lastWindows));
-  };
   screen.on('display-metrics-changed', refit);
   screen.on('display-added', refit);
   screen.on('display-removed', refit);
@@ -216,6 +230,8 @@ function createWindow() {
 // DESKPET_TEST=<js> runs extra page code instead (see tools/).
 function selfTest(outDir) {
   fs.mkdirSync(outDir, { recursive: true });
+  win.setIgnoreMouseEvents(true); // your real mouse would disturb the pretend clicks
+  win.setIgnoreMouseEvents = () => {};
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   const shot = async (file) => {
     const pos = await win.webContents.executeJavaScript('({x: window.__deskpet.x, y: window.__deskpet.y})');
@@ -272,6 +288,7 @@ function setScale(s) {
 function settingsMenu() {
   const s = state.settings;
   return [
+    { label: 'Quiet mode (for videos and meetings)', type: 'checkbox', checked: s.quiet, click: (i) => setSetting('quiet', i.checked) },
     {
       label: 'Size',
       submenu: [0.5, 0.75, 1, 1.25, 1.5, 2].map((v) => ({
@@ -427,11 +444,11 @@ function sendPanels() {
 const newId = () => Math.random().toString(36).slice(2, 9);
 function saveNotes() { saveState(); sendPanels(); updateClouds(); }
 
-function addAlarm(at, text) {
+function addAlarm(at, text, daily) {
   const { alarms } = state.notes;
   if (alarms.length >= MAX_ALARMS) return { error: `Up to ${MAX_ALARMS} alarms. Remove one first.` };
   if (!(at > Date.now())) return { error: 'That time has already passed.' };
-  const alarm = { id: newId(), at, text: (text || '').slice(0, 80) || 'Time!' };
+  const alarm = { id: newId(), at, text: (text || '').slice(0, 80) || 'Time!', ...(daily ? { daily: true } : {}) };
   alarms.push(alarm); alarms.sort((a, b) => a.at - b.at);
   saveNotes();
   return { alarm };
@@ -463,13 +480,18 @@ function updateClouds() {
   if (key !== lastClouds) { lastClouds = key; send('pet:clouds', clouds.slice(0, 4)); }
 }
 
-let offWorkSaid = '';
+const said = {}; // the day each once-a-day message was last said
 function tickNotes() {
   const now = Date.now();
   const n = state.notes;
   const due = n.alarms.filter((a) => a.at <= now);
   if (due.length) {
-    n.alarms = n.alarms.filter((a) => a.at > now);
+    for (const a of due) {
+      const next = new Date(a.at); // by calendar day, so clock changes don't shift it
+      while (a.daily && next.getTime() <= now) next.setDate(next.getDate() + 1);
+      a.at = next.getTime();
+    }
+    n.alarms = n.alarms.filter((a) => a.at > now).sort((a, b) => a.at - b.at);
     due.forEach((a) => command('alarm', `⏰ ${a.text}`));
     saveNotes();
   }
@@ -477,12 +499,11 @@ function tickNotes() {
     command('alarm', `✅ ${n.focus.label || 'Focus'} done! Take a break~`);
     n.focus = null; saveNotes();
   }
-  const ow = /^(\d{1,2}):(\d{2})$/.exec(state.settings.offWork || '');
-  if (ow) {
+  for (const [key, text] of [['offWork', '🏠 Time to go home!'], ['bedtime', '🌙 It\'s late. Time for bed~']]) {
+    const m = /^(\d{1,2}):(\d{2})$/.exec(state.settings[key] || '');
     const d = new Date();
-    const key = d.toDateString();
-    if (d.getHours() === Number(ow[1]) && d.getMinutes() === Number(ow[2]) && offWorkSaid !== key) {
-      offWorkSaid = key; command('alarm', '🏠 Time to go home!');
+    if (m && d.getHours() === Number(m[1]) && d.getMinutes() === Number(m[2]) && said[key] !== d.toDateString()) {
+      said[key] = d.toDateString(); command('alarm', text);
     }
   }
   updateClouds();
@@ -497,7 +518,7 @@ ipcMain.handle('panel:set', (_e, key, value) => {
   else if (key.startsWith('sound.')) { state.settings.sound[key.split('.')[1]] = value; saveState(); sendSettings(); }
   else if (key === 'helpers') setSetting('helpers', Math.max(0, Math.min(12, Math.round(Number(value)))));
   else if (key === 'activity') setSetting('activity', Math.max(0, Math.min(100, Number(value))));
-  else if (key === 'offWork') setSetting('offWork', /^\d{1,2}:\d{2}$/.test(value) ? value : '');
+  else if (key === 'offWork' || key === 'bedtime') setSetting(key, /^\d{1,2}:\d{2}$/.test(value) ? value : '');
   else if (key in DEFAULT_SETTINGS) setSetting(key, value);
   sendPanels(); updateClouds();
   return panelState();
@@ -505,8 +526,8 @@ ipcMain.handle('panel:set', (_e, key, value) => {
 ipcMain.handle('panel:test-sound', () => command('hello'));
 ipcMain.handle('notes:add-alarm', (_e, text) => {
   const r = parseTime(String(text || ''));
-  if (!r) return { error: 'Add a time, e.g. "10m tea", "15:00 meeting", "3pm call", "明天下午3点 开会".' };
-  return addAlarm(r.at, r.text);
+  if (!r) return { error: 'Add a time, e.g. "10m tea", "15:00 meeting", "every day 9:00 vitamins", "明天下午3点 开会".' };
+  return addAlarm(r.at, r.text, r.daily);
 });
 ipcMain.handle('notes:add-alarm-in', (_e, minutes, text) => addAlarm(Date.now() + Number(minutes) * 60e3, text));
 ipcMain.handle('notes:remove-alarm', (_e, id) => { state.notes.alarms = state.notes.alarms.filter((a) => a.id !== id); saveNotes(); });
@@ -548,6 +569,14 @@ ipcMain.on('pet:save-x', (_e, x) => { state.x = Math.round(x); saveState(); });
 ipcMain.on('pet:menu', (_e, ctx) => showPetMenu(ctx || {}));
 ipcMain.on('pet:switch', (_e, name) => { if (listPets().includes(name)) switchPet(name); });
 ipcMain.on('pet:set-scale', (_e, s) => setScale(s));
+ipcMain.on('pet:quiet', (_e, on) => setSetting('quiet', !!on));
+// dragged past the edge of the screen: if there's a monitor there, she goes to it
+ipcMain.on('pet:cross', (_e, x, y) => {
+  const here = petDisplay();
+  const d = screen.getDisplayNearestPoint({ x: Math.round(here.bounds.x + Number(x)), y: Math.round(here.bounds.y + Number(y)) });
+  if (d.id === here.id) return;
+  state.display = d.id; saveState(); refit();
+});
 ipcMain.on('panel:open', (_e, name) => openPanel(name));
 
 /* ---------- app ---------- */

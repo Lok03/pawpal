@@ -19,7 +19,7 @@
 
   <h2>Alarms <span class="hint" id="alarmCount"></span></h2>
   <div class="card">
-    <div class="row"><input id="alarmText" type="text" placeholder='e.g. "10m tea", "15:00 meeting", "明天下午3点 开会"'><button class="primary" id="alarmAdd">Add</button></div>
+    <div class="row"><input id="alarmText" type="text" placeholder='e.g. "10m tea", "15:00 meeting", "every day 9:00 vitamins"'><button class="primary" id="alarmAdd">Add</button></div>
     <div class="row chips" id="presets">
       <span class="hint">In</span>
       <button data-m="3">3 min</button><button data-m="15">15 min</button><button data-m="25">25 min</button><button data-m="45">45 min</button>
@@ -27,6 +27,7 @@
     <div class="list" id="alarms"></div>
   </div>
   <div class="err" id="alarmErr"></div>
+  <div class="hint">Start with “every day” (or 每天) and a time to repeat it daily.</div>
 
   <h2>To-dos <span class="hint" id="todoCount"></span></h2>
   <div class="card">
