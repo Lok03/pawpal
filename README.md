@@ -36,6 +36,12 @@ pet to sleep, start at login, or quit. **Cmd/Ctrl + Alt + P** hides or shows the
 
 **Ball form**: she curls up into a ball. Click to bounce, double-click to unfold.
 
+**Little helpers** hop around her:
+- Click one to make it hop. Drag and throw it, and it knocks the others over like bowling pins.
+- Drop one onto another to merge them into a bigger one. Double-click a big one to burst it.
+- Drop one on her head or on another helper to stack them.
+- They nap around her when she sleeps, and one brings her plate at mealtimes.
+
 **By itself** she:
 - walks around, tilts her head, sometimes sings or flies;
 - jumps up onto windows and sits on their top edge (falling off if the window closes or gets covered);
@@ -85,6 +91,7 @@ After editing, choose **Reload pet files** in the tray menu.
 - `main.js` - window, tray, shortcut, saved settings
 - `renderer/engine.js` - behaviour: states, physics, mouse
 - `renderer/looks.js` - how the pet is drawn
+- `renderer/helpers.js` - the little helpers
 - `renderer/props.js`, `renderer/sound.js` - cushion, plate, mic, wings and so on; sound effects
 - `helper/windows.swift` → `bin/windows-helper` - tells the pet where other windows are (Mac only). It reads only window positions, never titles or content
 - `tools/make-demo-sprites.js` - regenerates the demo art and tray icons

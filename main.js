@@ -19,6 +19,7 @@ const DEFAULT_SETTINGS = {
   windowJumps: 'sometimes', // off | rarely | sometimes | often
   sleepWhenAway: true,      // nap when you leave the computer
   reminders: { water: false, stretch: false, meals: false },
+  helpers: 3,               // little helpers out at once (0-12)
   activity: 50,             // 0 = calm, 100 = always up to something
   sound: { on: false, volume: 0.5 },
   showInFullscreen: false,  // stay visible over full-screen apps and videos

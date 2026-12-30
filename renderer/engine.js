@@ -1,13 +1,14 @@
 // The pet's brain: poses, physics, mouse handling and everything it does by
-// itself. How the pet looks is in looks.js, cushions/plates/etc. are props.js.
-/* global window, document, performance, requestAnimationFrame, createLook, Props, Sound */
+// itself. How the pet looks is in looks.js, helpers are in helpers.js,
+// cushions/plates/etc. are props.js.
+/* global window, document, performance, requestAnimationFrame, createLook, createHelpers, Props, Sound */
 (function () {
   const desk = window.desk || { // lets the page open in a plain browser for testing
     getInfo: async () => ({
       pet: { name: 'mochi', def: { type: 'procedural', lines: ['Hi!'] }, baseUrl: '' },
       forms: [],
       screen: { floor: window.innerHeight - 10, left: 0, right: window.innerWidth, top: 0 },
-      savedX: null, scale: 1, settings: { windowJumps: 'sometimes', reminders: {}, activity: 50, sound: {} },
+      savedX: null, scale: 1, settings: { windowJumps: 'sometimes', reminders: {}, helpers: 3, activity: 50, sound: {} },
     }),
     getWindows: async () => [],
     onInfo() {}, onSettings() {}, onWindows() {}, onUserIdle() {}, onCommand() {},
@@ -29,7 +30,7 @@
   let look = null;
   let lookKey = '';
   let scale = 1;
-  let settings = { windowJumps: 'sometimes', reminders: {}, activity: 50, sound: {} };
+  let settings = { windowJumps: 'sometimes', reminders: {}, helpers: 3, activity: 50, sound: {} };
   let perches = [];   // visible top edges of other windows: { id, x, y, segs: [[x1, x2]] }
   let userIdle = 0;   // seconds since the user last used mouse/keyboard
 
@@ -48,7 +49,7 @@
     fromDrag: false, turned: false,
   };
   const mouse = { x: -1, y: -1, vx: 0, lastVx: 0, over: false, capture: false };
-  let press = null;   // { x, y, offX, offY, dragging, samples }
+  let press = null;   // { x, y, offX, offY, dragging, samples, target }
   let pendingClick = null;
   let nextIdleThink = 3;
   let rub = 0;
@@ -60,6 +61,25 @@
   let cushionK = 0;
   let lookBack = 0;
   let scaleSaveTimer = 0;
+
+  /* ---------- the world, as the helpers see it ---------- */
+  const world = {
+    pet, mouse,
+    scale: () => scale,
+    screen: () => info.screen,
+    petH: () => petH(),
+    halfW: () => halfW(),
+    perches: () => perches,
+    sound: (n) => Sound.play(n),
+    petBumped() { if (['idle', 'walk'].includes(pet.state) && !pet.ball) { setState('surprise'); say('Oof!', 1); } },
+    floatText: (t, x, y) => floats.push({ text: t, x, y, vy: -40, life: 1, size: 16 }),
+    drawPlate: (c, x, y, s, full) => Props.plate(c, x, y, s * scale, full),
+    drawSlingshot: (x0, y0, x1, y1) => {
+      const dpr = window.devicePixelRatio || 1;
+      ctx.save(); ctx.setTransform(dpr, 0, 0, dpr, 0, 0); Props.slingshot(ctx, x0, y0, x1, y1); ctx.restore();
+    },
+  };
+  const helpers = createHelpers(world);
 
   window.__deskpet = pet; // handy for debugging in DevTools
 
@@ -74,6 +94,7 @@
 
   function applySettings(s) {
     settings = { ...settings, ...s };
+    helpers.setTarget(settings.helpers ?? 3);
     const snd = settings.sound || {};
     Sound.configure({ on: snd.on, vol: snd.volume, files: info && info.pet.def.sounds, baseUrl: info ? info.pet.baseUrl : '' });
   }
@@ -91,6 +112,7 @@
       const morphing = look && !first;
       look = l; lookKey = key;
       Props.load(next.pet.def.props, next.pet.baseUrl);
+      helpers.setLook(next.pet.def, next.pet.baseUrl);
       if (morphing) { puff(); pet.ball = false; setState('happy'); }
     }
     if (first) {
@@ -145,6 +167,11 @@
       case 'eat': startMeal(); break;
       case 'sing': if (canAct()) { setState('sing'); Sound.play('sing'); } break;
       case 'fly': startFly(); break;
+      case 'helperOut': helpers.setTarget(Math.min(helpers.MAX, helpers.count() + 1)); break;
+      case 'helpersBack':
+        helpers.recallAll(); helpers.setTarget(0);
+        setTimeout(() => helpers.setTarget(settings.helpers ?? 3), 30000); // they come back out later
+        break;
       default: break;
     }
   }
@@ -386,12 +413,15 @@
     const meal = { x, y: groundY(), full: true, phase: 'coming', t: 0 };
     pet.meal = meal;
     say('Meow~ dinner time!', 2.5);
-    setTimeout(() => {
-      if (pet.meal !== meal) return;
-      puff();
+    const arrive = (h) => {
+      if (pet.meal !== meal || meal.phase !== 'coming') return;
       meal.phase = 'eating'; meal.t = 0;
+      if (h) h.carry = null;
       pet.facing = side; setState('eat');
-    }, 600);
+    };
+    if ((settings.helpers ?? 3) > 0) helpers.deliver(x - side * 4, meal.y, arrive);
+    else setTimeout(() => { puff(); arrive(null); }, 600);
+    setTimeout(() => arrive(null), 6000); // in case the helper got distracted
   }
   function updateMeal(dt) {
     const m = pet.meal;
@@ -403,6 +433,8 @@
       if (Math.floor(m.t / 0.6) !== Math.floor((m.t - dt) / 0.6)) Sound.play('eat');
       if (m.t > 6) { m.full = false; m.phase = 'done'; m.t = 0; setState('happy'); say('So full~ ♥'); }
     } else if (m.phase === 'done' && m.t > 1.2) {
+      const h = helpers.list().find((o) => o.state === 'idle' && !o.carry);
+      if (h) { h.carry = { full: false }; helpers.recall(h, true); }
       pet.meal = null;
     }
   }
@@ -539,6 +571,7 @@
     pet.vx = 0; pet.vy = 0;
     if (hard) {
       setState(pet.ball ? 'idle' : 'land'); Sound.play('land');
+      helpers.list().forEach((h) => { if (h.state === 'idle') { h.state = 'dizzy'; h.t = 0; } });
     } else if (pet.fromDrag && !pet.ball) setState('turn');
     else setState(pet.perch && !pet.ball ? 'happy' : 'idle');
     pet.fromDrag = false;
@@ -576,7 +609,7 @@
     if (press) return;
     mouse.over = alphaAt(mouse.x, mouse.y);
     document.body.classList.toggle('over', mouse.over);
-    setCapture(mouse.over);
+    setCapture(!!(mouse.over || helpers.isAiming()));
   }
 
   document.addEventListener('mousemove', (e) => {
@@ -588,7 +621,8 @@
       const mx = mouse.x - press.x; const my = mouse.y - press.y;
       if (!press.dragging && Math.hypot(mx, my) > 5) startDrag();
       if (press.dragging) {
-        pet.x = mouse.x + press.offX; pet.y = mouse.y + press.offY;
+        if (press.target) helpers.dragTo(press.target, mouse.x, mouse.y);
+        else { pet.x = mouse.x + press.offX; pet.y = mouse.y + press.offY; }
       }
       return;
     }
@@ -606,6 +640,7 @@
     press.dragging = true;
     clearTimeout(pendingClick); pendingClick = null;
     document.body.classList.add('dragging');
+    if (press.target) { helpers.grab(press.target); return; }
     if (pet.state === 'sleep') say('Hey!');
     reset();
     pet.meal = null; pet.autoSleep = false;
@@ -618,16 +653,26 @@
   }
 
   canvas.addEventListener('mousedown', (e) => {
+    const aiming = helpers.isAiming();
+    if (aiming) {
+      if (e.button === 0) helpers.fire(aiming); else { aiming.state = 'idle'; aiming.t = 0; }
+      refreshHover();
+      return;
+    }
     if (e.button !== 0) return;
-    if (!mouse.over) return;
+    const h = helpers.at(e.clientX, e.clientY);
+    const onPet = !h && mouse.over;
+    if (!h && !onPet) return;
     press = {
       x: e.clientX, y: e.clientY, offX: pet.x - e.clientX, offY: pet.y - e.clientY,
       dragging: false, samples: [{ x: e.clientX, y: e.clientY, t: performance.now() }],
+      target: h,
     };
     setCapture(true);
   });
 
-  function onSingleClick() {
+  function onSingleClick(target) {
+    if (target) { helpers.click(target); return; }
     Sound.play('click');
     if (pet.state === 'peek') { leavePeek(); say('Found me!'); return; }
     if (pet.state === 'edgewalk') { stopEdgeWalk(); return; }
@@ -638,22 +683,23 @@
     setState('happy');
     say(pickLine());
   }
-  function onDoubleClick() {
+  function onDoubleClick(target) {
+    if (target) { if (!helpers.burst(target)) helpers.click(target); return; }
     if (pet.state === 'peek') { leavePeek(); return; }
     if (pet.ball) { uncurl(); return; }
     const next = nextForm();
     if (next) morph(next);
     else { setState('happy'); say('♪'); }
   }
-  function handleClick() {
-    if (pendingClick) { clearTimeout(pendingClick); pendingClick = null; onDoubleClick(); }
-    else pendingClick = setTimeout(() => { pendingClick = null; onSingleClick(); }, DOUBLE_CLICK_MS);
+  function handleClick(target) {
+    if (pendingClick) { clearTimeout(pendingClick); pendingClick = null; onDoubleClick(target); }
+    else pendingClick = setTimeout(() => { pendingClick = null; onSingleClick(target); }, DOUBLE_CLICK_MS);
   }
 
   function release() {
     const p = press; press = null;
     document.body.classList.remove('dragging');
-    if (!p.dragging) { handleClick(); return; }
+    if (!p.dragging) { handleClick(p.target); return; }
     // throw velocity from the last few mouse samples
     // (a mouse that stopped before letting go means a gentle drop, not a throw)
     const a = p.samples[0]; const b = p.samples[p.samples.length - 1];
@@ -661,6 +707,7 @@
     const still = performance.now() - b.t > 80;
     const vx = still ? 0 : Math.max(-2500, Math.min(2500, (b.x - a.x) / dt));
     const vy = still ? 0 : Math.max(-2500, Math.min(2500, (b.y - a.y) / dt));
+    if (p.target) { helpers.release(p.target, vx, vy); return; }
     pet.vx = vx; pet.vy = vy;
     pet.swing = 0; pet.swingV = 0;
     const gentle = Math.hypot(vx, vy) < 300;
@@ -720,6 +767,7 @@
     think(dt);
     followWindow();
     updateMeal(dt);
+    helpers.update(dt);
     const airborne = BUSY.includes(pet.state) || pet.state === 'drag';
     if (!airborne && !onGround()) {
       if (pet.y < groundY()) setState('fall'); else pet.y = groundY();
@@ -789,6 +837,7 @@
     }
     if (pet.state === 'sleep') drawZzz(pet.ball ? pet.x + halfW() : pet.x + halfW() * 0.6, pet.y - petH() * 0.85);
 
+    helpers.draw(ctx, dpr, time);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     drawPuffs(dt);
     drawFloats(dt);
@@ -830,6 +879,8 @@
     jumpToWindow: (id) => { const p = perchById(id); if (p) jumpTo({ x: (p.segs[0][0] + p.segs[0][1]) / 2, y: p.y }); return !!p; },
     run: runAction,
     press: () => press && { ...press, samples: press.samples.length },
+    helpers: () => helpers.list().map((h) => ({ id: h.id, state: h.state, x: Math.round(h.x), y: Math.round(h.y), level: h.level, on: h.on, carry: !!h.carry })),
+    helperApi: helpers,
     state: () => ({ state: pet.state, x: Math.round(pet.x), y: Math.round(pet.y), ball: pet.ball, meal: pet.meal && pet.meal.phase, cushion: +cushionK.toFixed(2) }),
   };
 
