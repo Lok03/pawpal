@@ -3,5 +3,11 @@ const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('desk', {
   getInfo: () => ipcRenderer.invoke('pet:get-info'),
   onInfo: (cb) => ipcRenderer.on('pet:info', (_e, info) => cb(info)),
+  onSettings: (cb) => ipcRenderer.on('pet:settings', (_e, s) => cb(s)),
+  onUserIdle: (cb) => ipcRenderer.on('pet:user-idle', (_e, secs) => cb(secs)),
+  onCommand: (cb) => ipcRenderer.on('pet:command', (_e, name, arg) => cb(name, arg)),
   setCapture: (on) => ipcRenderer.send('pet:capture', on),
+  saveX: (x) => ipcRenderer.send('pet:save-x', x),
+  openMenu: (ctx) => ipcRenderer.send('pet:menu', ctx),
+  setScale: (s) => ipcRenderer.send('pet:set-scale', s),
 });

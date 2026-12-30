@@ -6,12 +6,15 @@
     getInfo: async () => ({
       pet: { name: 'mochi', def: { type: 'procedural', lines: ['Hi!'] }, baseUrl: '' },
       screen: { floor: window.innerHeight - 10, left: 0, right: window.innerWidth, top: 0 },
+      savedX: null, scale: 1, settings: {},
     }),
-    onInfo() {}, setCapture() {},
+    onInfo() {}, onSettings() {}, onUserIdle() {}, onCommand() {},
+    setCapture() {}, saveX() {}, openMenu() {}, setScale() {},
   };
 
   const GRAVITY = 2600;          // px/s^2
   const RUB_DISTANCE = 500;      // px of mouse rubbing over the pet to make it happy
+  const AWAY_SECONDS = 180;      // you're "away" after 3 minutes without mouse/keyboard
   const DOUBLE_CLICK_MS = 260;
   const BUSY = ['drag', 'fall'];
 
@@ -21,10 +24,15 @@
 
   let info = null;
   let look = null;
+  let scale = 1;
+  let settings = {};
+  let userIdle = 0;   // seconds since the user last used mouse/keyboard
 
   const pet = {
     x: 0, y: 0, vx: 0, vy: 0, facing: 1, state: 'idle', t: 0,
     targetX: null,
+    autoSleep: false,  // fell asleep because you were away
+    lap: null,         // list of x positions to walk through
     swing: 0, swingV: 0, // pendulum when held by the scruff
   };
   const mouse = { x: -1, y: -1, vx: 0, lastVx: 0, over: false, capture: false };
@@ -35,6 +43,7 @@
   const blink = { next: 2 + Math.random() * 3, until: 0 };
   let bubbleTimer = 0;
   let time = 0;
+  let scaleSaveTimer = 0;
 
   window.__deskpet = pet; // handy for debugging in DevTools
 
@@ -47,15 +56,21 @@
   window.addEventListener('resize', resize);
   resize();
 
+  function applySettings(s) {
+    settings = { ...settings, ...s };
+  }
+
   async function applyInfo(next) {
     const first = !info;
     const prevFloor = info && info.screen.floor;
     info = next;
+    scale = next.scale || 1;
+    applySettings(next.settings || {});
     if (first) {
       const l = createLook(next.pet);
       try { await l.ready; } catch (e) { console.error(e); say(`Can't load art: ${e.message}`, 5); return; }
       look = l;
-      pet.x = (next.screen.left + next.screen.right) / 2;
+      pet.x = next.savedX != null ? next.savedX : (next.screen.left + next.screen.right) / 2;
       pet.y = next.screen.floor;
       say(pickLine() || 'Hi!');
     } else if (!BUSY.includes(pet.state) && pet.y === prevFloor) {
@@ -66,6 +81,35 @@
 
   desk.getInfo().then(applyInfo);
   desk.onInfo(applyInfo);
+  desk.onSettings((s) => { scale = s.scale; applySettings(s.settings); });
+  desk.onUserIdle((secs) => {
+    const wasAway = userIdle >= AWAY_SECONDS;
+    userIdle = secs;
+    if (wasAway && secs < 5 && pet.state === 'sleep' && pet.autoSleep) { wake(); say('Welcome back!'); }
+  });
+  desk.onCommand((name, arg) => runAction(name, arg));
+
+  // everything the menus can ask for
+  function runAction(name, arg) {
+    if (!info || !look) return;
+    switch (name) {
+      case 'sleep': goToSleep(false); break;
+      case 'wake': wake(); break;
+      case 'hello':
+        if (pet.state === 'sleep') wake();
+        if (!BUSY.includes(pet.state)) setState('happy');
+        say(pickLine() || 'Here!');
+        break;
+      case 'recall':
+        reset();
+        pet.x = (info.screen.left + info.screen.right) / 2;
+        pet.y = info.screen.top + 120; pet.vx = 0; pet.vy = 0;
+        setState('fall');
+        break;
+      case 'lap': startLap(); break;
+      default: break;
+    }
+  }
 
   /* ---------- small helpers ---------- */
   function onGround() { return Math.abs(pet.y - info.screen.floor) < 0.5; }
@@ -73,13 +117,17 @@
     if (pet.state === s) return;
     pet.state = s; pet.t = 0;
   }
+  function reset() {
+    pet.lap = null;
+    if (pet.state === 'sleep') pet.autoSleep = false;
+  }
   function petH() {
     if (!look) return 80;
-    return look.size.h;
+    return look.size.h * scale;
   }
   function halfW() {
     if (!look) return 40;
-    return look.size.w / 2;
+    return (look.size.w * scale) / 2;
   }
   function bounds() { return [info.screen.left + halfW(), info.screen.right - halfW()]; }
   function clampX() {
@@ -98,7 +146,31 @@
     bubbleTimer = seconds;
   }
 
+  /* ---------- sleeping ---------- */
+  function goToSleep(auto) {
+    if (pet.state === 'sleep') { pet.autoSleep = pet.autoSleep && auto; return; }
+    if (BUSY.includes(pet.state)) return;
+    reset();
+    pet.autoSleep = auto;
+    setState('sleep');
+  }
+  function wake() {
+    if (pet.state !== 'sleep') return;
+    pet.autoSleep = false;
+    setState('land');
+    say('...huh?');
+  }
+
   /* ---------- walking ---------- */
+  function startLap() {
+    if (pet.state === 'sleep') wake();
+    if (BUSY.includes(pet.state)) return;
+    const [lo, hi] = bounds();
+    const home = pet.x;
+    pet.lap = pet.x - lo < hi - pet.x ? [hi, lo, home] : [lo, hi, home];
+    pet.targetX = pet.lap.shift();
+    setState('walk');
+  }
   function wander() {
     const [lo, hi] = bounds();
     const range = 100 + Math.random() * 260;
@@ -112,9 +184,11 @@
     const oneShot = look.duration(pet.state);
     switch (pet.state) {
       case 'idle': {
+        if (settings.sleepWhenAway && userIdle >= AWAY_SECONDS) { goToSleep(true); break; }
         if (pet.t > nextIdleThink) {
           nextIdleThink = 3 + Math.random() * 7;
           pet.t = 0;
+          if (settings.stayPut) break;
           if (Math.random() < 0.6) wander();
         }
         break;
@@ -122,10 +196,13 @@
       case 'walk': {
         const dir = Math.sign(pet.targetX - pet.x);
         pet.facing = dir || pet.facing;
-        pet.x += dir * look.walkSpeed * dt;
+        pet.x += dir * look.walkSpeed * scale * dt;
         if (Math.sign(pet.targetX - pet.x) !== dir) {
           pet.x = pet.targetX;
+          if (pet.lap && pet.lap.length) { pet.targetX = pet.lap.shift(); break; }
+          pet.lap = null;
           setState('idle');
+          desk.saveX(pet.x);
         }
         break;
       }
@@ -138,6 +215,7 @@
         if (pet.y >= info.screen.floor) {
           pet.y = info.screen.floor;
           landed(pet.vy);
+          desk.saveX(pet.x);
         }
         break;
       }
@@ -190,7 +268,7 @@
     }
     refreshHover();
     // rubbing over the pet makes it happy
-    if (mouse.over && !BUSY.includes(pet.state)) {
+    if (mouse.over && !['sleep', 'drag'].includes(pet.state) && !BUSY.includes(pet.state)) {
       rub += Math.hypot(dx, dy);
       if (rub > RUB_DISTANCE && pet.state !== 'happy') {
         rub = 0; setState('happy'); say('♥');
@@ -202,6 +280,9 @@
     press.dragging = true;
     clearTimeout(pendingClick); pendingClick = null;
     document.body.classList.add('dragging');
+    if (pet.state === 'sleep') say('Hey!');
+    reset();
+    pet.autoSleep = false;
     // picked up by the scruff: hang just below the mouse
     press.offX = 0; press.offY = petH() * 0.95;
     pet.x = mouse.x; pet.y = mouse.y + press.offY;
@@ -220,6 +301,7 @@
   });
 
   function onSingleClick() {
+    if (pet.state === 'sleep') { wake(); return; }
     if (BUSY.includes(pet.state)) return;
     setState('happy');
     say(pickLine());
@@ -253,6 +335,23 @@
     release();
     refreshHover();
   });
+
+  /* ---------- right-click: menu ---------- */
+  canvas.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+    if (!mouse.over) return;
+    desk.openMenu({ state: pet.state });
+  });
+
+  // Ctrl + scroll (or a trackpad pinch) on the pet changes its size
+  canvas.addEventListener('wheel', (e) => {
+    if (!e.ctrlKey || !mouse.over) return;
+    e.preventDefault();
+    scale = Math.max(0.4, Math.min(2.5, scale * (1 - e.deltaY * 0.004)));
+    say(`${Math.round(scale * 100)}%`, 0.8);
+    clearTimeout(scaleSaveTimer);
+    scaleSaveTimer = setTimeout(() => desk.setScale(scale), 300);
+  }, { passive: false });
 
   /* ---------- drawing ---------- */
   let last = performance.now();
@@ -300,20 +399,36 @@
       const h = petH();
       ctx.translate(0, -h); ctx.rotate(pet.swing); ctx.translate(0, h);
     }
+    ctx.scale(scale, scale);
     look.draw(ctx, p);
     ctx.restore();
+
+    if (pet.state === 'sleep') drawZzz(pet.x + halfW() * 0.6, pet.y - petH() * 0.85);
 
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     // the speech bubble follows the pet's head
     bubble.style.left = `${pet.x}px`;
-    bubble.style.top = `${pet.y - petH() - 44}px`;
+    bubble.style.top = `${pet.y - petH() - 14 - 30 * scale}px`;
     if (bubbleTimer > 0) { bubbleTimer -= dt; if (bubbleTimer <= 0) bubble.classList.remove('show'); }
 
     refreshHover();
   }
 
+  function drawZzz(x, y) {
+    for (let i = 0; i < 3; i++) {
+      const k = ((time * 0.6) + i / 3) % 1;
+      ctx.globalAlpha = Math.sin(Math.PI * k);
+      ctx.font = `700 ${14 + i * 2}px -apple-system, sans-serif`;
+      ctx.fillStyle = '#3B2A1E';
+      ctx.fillText('z', x + k * 18, y - k * 30);
+    }
+    ctx.globalAlpha = 1;
+  }
+
   // for tests and DevTools
   window.__deskdebug = {
+    petName: () => info && info.pet.name,
+    run: runAction,
     press: () => press && { ...press, samples: press.samples.length },
     state: () => ({ state: pet.state, x: Math.round(pet.x), y: Math.round(pet.y) }),
   };

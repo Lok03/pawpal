@@ -32,6 +32,11 @@
         m.rot = 0.05 * Math.sin(t * 9);
         break;
       }
+      case 'sleep': {
+        m.sy = 0.86 + 0.03 * Math.sin(time * 1.6);
+        m.sx = 1.1 - 0.02 * Math.sin(time * 1.6);
+        break;
+      }
       case 'drag': { m.sy = 1.12; m.sx = 0.9; break; } // the swing is done by the engine
       case 'fall': { m.sy = 1.1; m.sx = 0.92; break; }
       case 'land': {
@@ -79,6 +84,7 @@
 
     function eyeMode(p) {
       switch (p.state) {
+        case 'sleep': return 'sleep';
         case 'happy': return 'happy';
         case 'drag': return 'squint';
         case 'fall': return 'wide';
@@ -93,7 +99,9 @@
       for (const side of [-1, 1]) {
         const x = side * ex;
         ctx.beginPath();
-        if (mode === 'happy') {
+        if (mode === 'sleep') {
+          ctx.arc(x, ey - 2, 7, 0.15 * Math.PI, 0.85 * Math.PI); ctx.stroke();
+        } else if (mode === 'happy') {
           ctx.moveTo(x - 7, ey + 2); ctx.lineTo(x, ey - 5); ctx.lineTo(x + 7, ey + 2); ctx.stroke();
         } else if (mode === 'blink' || mode === 'squint') {
           ctx.moveTo(x - 7, ey + (mode === 'squint' ? side * -2 : 0)); ctx.lineTo(x + 7, ey + (mode === 'squint' ? side * 2 : 0)); ctx.stroke();
@@ -111,6 +119,7 @@
       // mouth
       ctx.beginPath(); ctx.lineWidth = 2.5;
       if (mode === 'wide') { ctx.ellipse(0, -31, 4, 5, 0, 0, Math.PI * 2); ctx.stroke(); }
+      else if (mode === 'sleep') { ctx.moveTo(-3, -33); ctx.lineTo(3, -33); ctx.stroke(); }
       else {
         ctx.moveTo(-7, -35); ctx.quadraticCurveTo(-3.5, -30, 0, -34);
         ctx.quadraticCurveTo(3.5, -30, 7, -35); ctx.stroke();

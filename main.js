@@ -3,14 +3,34 @@
 // pass through it everywhere except on the pet itself (the page decides that
 // pixel by pixel and tells us via 'pet:capture').
 const {
-  app, BrowserWindow, screen, ipcMain,
+  app, BrowserWindow, Tray, Menu, screen, globalShortcut, ipcMain, nativeImage, powerMonitor,
 } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { pathToFileURL } = require('url');
 
 const PETS_DIR = path.join(__dirname, 'pets');
+const STATE_FILE = path.join(app.getPath('userData'), 'state.json');
+const HIDE_SHORTCUT = 'CommandOrControl+Alt+P';
+
+const DEFAULT_SETTINGS = {
+  stayPut: false,           // no wandering
+  sleepWhenAway: true,      // nap when you leave the computer
+};
+
+let state = { x: null, scale: 1, settings: {} };
+try { Object.assign(state, JSON.parse(fs.readFileSync(STATE_FILE, 'utf8'))); } catch {}
+state.settings = {
+  ...DEFAULT_SETTINGS,
+  ...state.settings,
+};
+function saveState() {
+  try { fs.writeFileSync(STATE_FILE, JSON.stringify(state, null, 2)); } catch {}
+}
+
 let win = null;
+let tray = null;
+let userHidden = false;       // hidden from the menu / shortcut
 
 /* ---------- pets ---------- */
 function loadPet(name) {
@@ -36,7 +56,7 @@ function screenInfo() {
 
 function petInfo() {
   return {
-    pet: loadPet('mochi'), screen: screenInfo(),
+    pet: loadPet('mochi'), screen: screenInfo(), savedX: state.x, scale: state.scale, settings: state.settings,
   };
 }
 
@@ -44,6 +64,8 @@ function send(channel, ...args) {
   if (win && !win.isDestroyed()) win.webContents.send(channel, ...args);
 }
 function sendInfo() { send('pet:info', petInfo()); }
+function sendSettings() { send('pet:settings', { settings: state.settings, scale: state.scale }); }
+function command(name, arg) { send('pet:command', name, arg); }
 
 /* ---------- the overlay window ---------- */
 function createWindow() {
@@ -73,6 +95,7 @@ function createWindow() {
   win.webContents.on('console-message', (e) => {
     if (e.level === 'error' || e.level === 'warning') console.log(`[page] ${e.message}`);
   });
+  if (process.env.DESKPET_SNAPSHOT) selfTest(process.env.DESKPET_SNAPSHOT);
 
   const refit = () => {
     if (!win) return;
@@ -84,19 +107,148 @@ function createWindow() {
   screen.on('display-removed', refit);
 }
 
+// Developer check: DESKPET_SNAPSHOT=<folder> npm start
+// Saves a few pictures of the pet, then quits.
+// DESKPET_TEST=<js> runs extra page code instead (see tools/).
+function selfTest(outDir) {
+  fs.mkdirSync(outDir, { recursive: true });
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const shot = async (file) => {
+    const pos = await win.webContents.executeJavaScript('({x: window.__deskpet.x, y: window.__deskpet.y})');
+    const img = await win.webContents.capturePage({
+      x: Math.max(0, Math.round(pos.x) - 200), y: Math.max(0, Math.round(pos.y) - 260), width: 400, height: 290,
+    });
+    fs.writeFileSync(path.join(outDir, file), img.toPNG());
+  };
+  win.webContents.once('did-finish-load', async () => {
+    await wait(1500);
+    if (process.env.DESKPET_TEST) {
+      const steps = require(path.resolve(process.env.DESKPET_TEST));
+      await steps({ win, wait, shot, command, state, buildPetMenu });
+    } else {
+      for (const cmd of ['hello', 'sleep']) {
+        command(cmd); await wait(cmd === 'hello' ? 250 : 900);
+        await shot(`${cmd}.png`);
+      }
+    }
+    console.log('self-test done');
+    app.quit();
+  });
+}
+
+function toggleVisible() {
+  if (!win) return;
+  userHidden = win.isVisible();
+  if (userHidden) win.hide(); else win.showInactive();
+  buildTray();
+}
+
+function setSetting(key, value) {
+  state.settings[key] = value; saveState(); sendSettings(); buildTray();
+}
+function setScale(s) {
+  state.scale = Math.round(Math.max(0.4, Math.min(2.5, s)) * 100) / 100;
+  saveState(); sendSettings();
+}
+
+/* ---------- menus ---------- */
+function settingsMenu() {
+  const s = state.settings;
+  return [
+    {
+      label: 'Size',
+      submenu: [0.5, 0.75, 1, 1.25, 1.5, 2].map((v) => ({
+        label: `${Math.round(v * 100)}%`, type: 'radio', checked: v === state.scale, click: () => setScale(v),
+      })).concat([{ type: 'separator' }, { label: 'Tip: hold Ctrl and scroll on the pet', enabled: false }]),
+    },
+    {
+      label: 'Stay put (no wandering)', type: 'checkbox', checked: s.stayPut,
+      click: (i) => setSetting('stayPut', i.checked),
+    },
+    {
+      label: 'Nap when I leave the computer', type: 'checkbox', checked: s.sleepWhenAway,
+      click: (i) => setSetting('sleepWhenAway', i.checked),
+    },
+  ];
+}
+
+// Right-click on the pet. ctx comes from the page: what the pet is doing now.
+function buildPetMenu(ctx) {
+  const items = [];
+  if (ctx.state === 'sleep') items.push({ label: 'Wake up', click: () => command('wake') });
+  if (ctx.state !== 'sleep') items.push({ label: 'Sleep', click: () => command('sleep') });
+  items.push({
+    label: 'Actions',
+    submenu: [
+      { label: 'Be happy', click: () => command('hello') },
+      { label: 'Walk a lap', click: () => command('lap') },
+    ],
+  });
+  items.push({ type: 'separator' }, ...settingsMenu());
+  items.push({ label: 'Hide pet', accelerator: HIDE_SHORTCUT, click: toggleVisible });
+  items.push({ label: 'Quit', role: 'quit' });
+  return Menu.buildFromTemplate(items);
+}
+function showPetMenu(ctx) { buildPetMenu(ctx).popup({ window: win }); }
+
+function makeTrayIcon() {
+  const file = process.platform === 'darwin' ? 'trayTemplate.png' : 'tray.png';
+  const img = nativeImage.createFromPath(path.join(__dirname, 'assets', file));
+  if (process.platform === 'darwin') img.setTemplateImage(true);
+  return img;
+}
+
+function buildTray() {
+  if (!tray) {
+    tray = new Tray(makeTrayIcon());
+    tray.setToolTip('Desk Pet');
+    tray.on('click', () => { if (process.platform !== 'darwin') toggleVisible(); });
+  }
+  const visible = win && win.isVisible();
+  tray.setContextMenu(Menu.buildFromTemplate([
+    { label: visible ? 'Hide pet' : 'Show pet', accelerator: HIDE_SHORTCUT, click: toggleVisible },
+    { label: 'Call pet to the middle', click: () => command('recall') },
+    { label: 'Sleep', click: () => command('sleep') },
+    { label: 'Wake up', click: () => command('wake') },
+    { type: 'separator' },
+    ...settingsMenu(),
+    { type: 'separator' },
+    {
+      label: 'Start at login',
+      type: 'checkbox',
+      checked: app.getLoginItemSettings().openAtLogin,
+      click: (item) => app.setLoginItemSettings({ openAtLogin: item.checked }),
+    },
+    { type: 'separator' },
+    { label: 'Quit', role: 'quit' },
+  ]));
+}
+
 /* ---------- messages from the page ---------- */
 ipcMain.handle('pet:get-info', () => petInfo());
 ipcMain.on('pet:capture', (_e, capture) => {
   if (win) win.setIgnoreMouseEvents(!capture, { forward: true });
 });
+ipcMain.on('pet:save-x', (_e, x) => { state.x = Math.round(x); saveState(); });
+ipcMain.on('pet:menu', (_e, ctx) => showPetMenu(ctx || {}));
+ipcMain.on('pet:set-scale', (_e, s) => setScale(s));
 
 /* ---------- app ---------- */
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
+  app.on('second-instance', () => {
+    if (win && !win.isVisible()) toggleVisible();
+    command('hello');
+  });
   app.whenReady().then(() => {
     if (process.platform === 'darwin' && app.dock) app.dock.hide();
     createWindow();
+    buildTray();
+    globalShortcut.register(HIDE_SHORTCUT, toggleVisible);
+    // seconds since you last touched the mouse or keyboard
+    setInterval(() => send('pet:user-idle', powerMonitor.getSystemIdleTime()), 1000);
   });
+  app.on('will-quit', () => globalShortcut.unregisterAll());
   app.on('window-all-closed', () => app.quit());
 }

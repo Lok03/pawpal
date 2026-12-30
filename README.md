@@ -11,6 +11,9 @@ npm install
 npm start
 ```
 
+A paw icon appears in the menu bar (Mac) or tray (Windows). Use it to change size, put the
+pet to sleep, start at login, or quit. **Cmd/Ctrl + Alt + P** hides or shows the pet.
+
 ## Playing with it
 
 | Do this | It does this |
@@ -19,9 +22,11 @@ npm start
 | Rub the mouse back and forth over it | Gets happy ♥ |
 | Drag | Picks it up by the scruff; it swings as you move |
 | Throw (drag fast and let go) | Flies, bounces off screen edges, lands with a squash |
+| Hold Ctrl and scroll on it (or pinch on a trackpad) | Bigger or smaller |
+| Right-click | Menu |
 
 ## Files
 
-- `main.js` - the window
+- `main.js` - window, tray, shortcut, saved settings
 - `renderer/engine.js` - behaviour: states, physics, mouse
 - `renderer/looks.js` - how the pet is drawn
