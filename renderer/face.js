@@ -9,11 +9,7 @@
 //     "eyes": [{ x, y, rx, ry }, ...],        each eye including its outline
 //     "skin": "#FDF0E2",                      colour around the eyes, for blinking
 //     "ears": 450,                            optional: everything above this y sways
-//     "ball": { x, y, rx, ry },               optional: the face as a ball. The features below
-//     "parts": [{ x, y, rx, ry }, ...],       are lifted: left eye with lashes, left brow, left
-//                                             cheek, nose and mouth, right eye, brow and cheek,
-//     "hair": { x, y, r }                     off the skin and really turn round the ball, so
-//                                             she can look to both sides. Needs plain skin.
+//     "lashes": true                          optional: lashes stick out past the eyes, close them too
 //   } }
 /* global window, document */
 (function () {
@@ -26,11 +22,9 @@
     in vec2 uv; out vec4 color;
     uniform sampler2D img;
     uniform vec2 size, neck, turn, gaze;
-    uniform vec4 head, eyes[2], ball, parts[7];
-    uniform vec3 hair, across; // across: from the left eye to the right one, on the ball
-    uniform mat3 spin; // from the turned face back to the drawn one
+    uniform vec4 head, eyes[2];
     uniform vec3 skin;
-    uniform float noseX, roll, open, earsY, ear, lod;
+    uniform float lashes, roll, open, earsY, ear, lod;
     // the picture at q, with the inside of the eyes moved towards the gaze
     vec4 look(vec2 q) {
       for (int i = 0; i < 2; i++) {
@@ -45,85 +39,36 @@
     // look(q), with the eyes blinking: they squeeze to a soft curved line, the rest fills with skin
     vec4 face(vec2 q) {
       vec4 c = look(q);
-      bool lashes = ball.z > 0.0;
+      float inside = c.a; // never paint outside the picture
       for (int i = 0; i < 2; i++) {
         vec4 e = eyes[i];
         if (e.z <= 0.0 || open > 0.99) continue;
-        vec2 room = e.zw * (lashes ? vec2(1.45, q.y > e.y ? 1.12 : 1.45) : vec2(1.22)); // not onto the cheeks
+        // lashes point away from the nose; a far eye is close to the outline, which must stay
+        bool outer = i == 0 ? q.x < e.x : q.x > e.x;
+        vec2 room = e.zw * (lashes > 0.0 ? vec2(e.z < e.w * 0.8 ? 1.08 : outer ? 1.75 : 1.2, q.y > e.y ? 1.12 : 1.45) : vec2(1.22));
         vec2 lid = (q - e.xy) / room;
         float r = dot(lid, lid);
         if (r >= 1.0) continue;
         float line = e.y + e.w * (1.0 - open) * (0.2 + 0.25 * (1.0 - lid.x * lid.x));
         vec2 s = vec2(q.x, e.y + (q.y - line) / open);
-        vec2 o = (s - e.xy) / (e.zw * (lashes ? 1.45 : 1.22));
-        vec4 shut = mix(look(s), vec4(skin, 1.0), smoothstep(0.7, 0.95, dot(o, o)));
+        vec2 o = (s - e.xy) / vec2(room.x, e.w * (lashes > 0.0 ? 1.45 : 1.22));
+        vec4 shut = mix(look(s), vec4(skin, 1.0), smoothstep(0.7, 0.95, dot(o, o))) * inside;
         c = mix(shut, c, smoothstep(0.75, 1.0, r));
         // fully closed: one soft drawn line
         float bow = abs(lid.y - 0.12 - 0.3 * (1.0 - lid.x * lid.x)) / (0.085 * sqrt(max(0.0, 1.0 - lid.x * lid.x * 1.3)) + 0.001);
-        c = mix(c, mix(vec4(0.29, 0.14, 0.09, 1.0), vec4(skin, 1.0), smoothstep(0.7, 1.2, bow)), smoothstep(0.55, 0.4, open) * smoothstep(1.0, 0.85, r));
+        c = mix(c, mix(vec4(0.29, 0.14, 0.09, 1.0), vec4(skin, 1.0), smoothstep(0.7, 1.2, bow)) * inside, smoothstep(0.55, 0.4, open) * smoothstep(1.0, 0.85, r));
       }
       return c;
-    }
-    // 1 on a feature of the drawn face, 0 on bare skin
-    float feature(vec2 q, int from, int to) {
-      float m = 0.0;
-      for (int i = from; i < to; i++) {
-        vec2 d = abs(q - parts[i].xy) / parts[i].zw; d = pow(d, vec2(i < 4 ? 3.0 : 2.0)); // the right ones are close to the outline
-        m = max(m, 1.0 - smoothstep(1.0, 1.35, d.x + d.y));
-      }
-      return m;
     }
     void main() {
       vec2 q = (uv * ${(1 + 2 * PAD).toFixed(2)} - ${PAD.toFixed(2)}) * size;
       // tilt the head round the neck, fading out into the body
       float a = -roll * (1.0 - smoothstep(neck.y - head.w * 0.2, neck.y + head.w * 0.25, q.y));
-      // and the whole head leans a little into the turn
-      float loose = 1.0 - smoothstep(neck.y - head.w * 0.3, neck.y, q.y);
-      if (ball.z > 0.0) q -= turn * head.zw * vec2(0.05, 0.03) * loose;
       vec2 d = q - neck;
       q = neck + vec2(d.x * cos(a) - d.y * sin(a), d.x * sin(a) + d.y * cos(a));
       // the ears sit at the back of the head, so they move against the turn
       float up = max(0.0, earsY - q.y) / head.w;
       q.x -= (ear - turn.x * 0.05) * head.z * up * up;
-      if (ball.z > 0.0) {
-        vec2 seen = (q - ball.xy) / ball.zw;
-        // the ear on the side that comes forward gets bigger, the other one smaller
-        vec2 base = vec2(head.x, earsY);
-        vec2 o = q - base;
-        float rise = smoothstep(0.0, 0.5, -o.y / head.w + 0.5 * smoothstep(0.7, 0.9, abs(o.x) / head.z)); // drooping tips belong to the ear too
-        float side = o.x / length(vec2(o.x, head.z)) * 1.3;
-        o /= 1.0 + rise * vec2(-0.1 * turn.x * side, 0.14 * turn.y - 0.06 * turn.x * side);
-        q = base + o;
-        // the fringe slides along with the forehead
-        vec2 f = (q - hair.xy) / hair.z;
-        if (hair.z > 0.0) q -= turn * vec2(0.3, 0.1) * hair.z * exp(-2.0 * dot(f, f));
-        vec4 bare = look(q);
-        bare.rgb = mix(bare.rgb, skin, feature(q, 0, 7) * bare.a);
-        color = bare;
-        float r = dot(seen, seen);
-        if (r < 1.0) {
-          vec3 p = spin * vec3(seen, sqrt(1.0 - r));
-          if (p.z > 0.0) {
-            vec2 s = ball.xy + p.xy * ball.zw;
-            // the drawn far side is squashed, so when it comes to the front the near side mirrored is used
-            float swap = smoothstep(0.04, 0.12, -turn.x); // quick, or the eye shows both
-            float lead = smoothstep(0.0, 0.35, -turn.x);
-            vec3 f = mix(skin, face(s).rgb, max(feature(s, 0, 3), feature(s, 4, 7) * (1.0 - swap)));
-            vec2 nose = s + vec2(noseX * lead, 0.0); // it sticks out, so it leads to whichever side she looks
-            f += (look(nose).rgb - skin) * feature(nose, 3, 4);
-            float side = dot(p, across);
-            if (side > 0.0 && swap > 0.0) {
-              s = ball.xy + (p - 2.0 * side * across).xy * ball.zw;
-              f += (face(s).rgb - skin) * feature(s, 0, 3) * swap;
-            }
-            f = mix(skin, f, smoothstep(0.02, 0.12, p.z));
-            // only onto skin: features slip behind the fringe and the edge of the face
-            float on = 1.0 - smoothstep(0.12, 0.3, distance(bare.rgb, skin));
-            color.rgb = mix(mix(bare.rgb, min(bare.rgb, f), smoothstep(0.7, 0.55, p.z)), bare.rgb + f - skin, on);
-          }
-        }
-        return;
-      }
       // the middle of the face is nearest to you, so it moves the most
       vec2 n = (q - head.xy) / head.zw;
       float near = max(0.0, 1.0 - dot(n, n));
@@ -150,7 +95,7 @@
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
     const a = gl.getAttribLocation(prog, 'a');
     gl.enableVertexAttribArray(a); gl.vertexAttribPointer(a, 2, gl.FLOAT, false, 0, 0);
-    u = Object.fromEntries(['size', 'neck', 'turn', 'gaze', 'head', 'eyes', 'skin', 'roll', 'open', 'earsY', 'ear', 'lod', 'ball', 'parts', 'hair', 'spin', 'across', 'noseX'].map((n) => [n, gl.getUniformLocation(prog, n)]));
+    u = Object.fromEntries(['size', 'neck', 'turn', 'gaze', 'head', 'eyes', 'skin', 'roll', 'open', 'earsY', 'ear', 'lod', 'lashes'].map((n) => [n, gl.getUniformLocation(prog, n)]));
     textures = new WeakMap();
   }
   // the graphics card can drop everything, e.g. after sleep: the pet is flat until it's back
@@ -190,21 +135,7 @@
     gl.uniform3f(u.skin, (c >> 16) / 255, ((c >> 8) & 255) / 255, (c & 255) / 255);
     gl.uniform2f(u.turn, f.turn.x, f.turn.y);
     gl.uniform2f(u.gaze, f.gaze.x, f.gaze.y);
-    const { ball, hair, parts = [] } = cfg;
-    gl.uniform4f(u.ball, ...(ball ? [ball.x, ball.y, ball.rx, ball.ry] : [0, 0, 0, 0]));
-    gl.uniform3f(u.hair, ...(hair ? [hair.x, hair.y, hair.r] : [0, 0, 0]));
-    gl.uniform4fv(u.parts, Array.from({ length: 7 }, (_, i) => (parts[i] ? [parts[i].x, parts[i].y, parts[i].rx, parts[i].ry] : [0, 0, 0, 0])).flat());
-    // she's drawn looking a bit to the front already, so there's further to go the other way
-    const yaw = f.turn.x * (f.turn.x < 0 ? 0.73 : 0.3); const pitch = f.turn.y * 0.3;
-    const cy = Math.cos(yaw); const sy = Math.sin(yaw); const cp = Math.cos(pitch); const sp = Math.sin(pitch);
-    gl.uniformMatrix3fv(u.spin, false, [cy, 0, sy, -sp * sy, cp, sp * cy, -cp * sy, -sp, cp * cy]);
-    if (ball) {
-      const [l, r] = cfg.eyes.map((e) => { const ex = (e.x - ball.x) / ball.rx; const ey = (e.y - ball.y) / ball.ry; return [ex, ey, Math.sqrt(1 - ex * ex - ey * ey)]; });
-      const d = r.map((v, i) => v - l[i]); const len = Math.hypot(...d);
-      const mid = l.map((v, i) => v + r[i]);
-      gl.uniform1f(u.noseX, 1.1 * (parts[3].x - ball.x - ball.rx * mid[0] / Math.hypot(...mid)));
-      gl.uniform3f(u.across, ...d.map((v) => v / len));
-    }
+    gl.uniform1f(u.lashes, cfg.lashes ? 1 : 0);
     gl.uniform1f(u.roll, f.roll);
     gl.uniform1f(u.open, Math.max(0.14, f.open));
     gl.uniform1f(u.earsY, cfg.ears || 0);

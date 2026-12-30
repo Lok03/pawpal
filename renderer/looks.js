@@ -27,7 +27,7 @@
   const AFTER = { yawn: 'sleep', curl: 'ball' };
 
   // Squash / stretch / hop / tilt for each pose. Used by "procedural" and "image".
-  function motion(p) {
+  function motion(p, gait, height) {
     const { state, t, time } = p;
     const m = { sx: 1, sy: 1, dy: 0, rot: 0, headRot: 0 };
     switch (state) {
@@ -39,6 +39,18 @@
         break;
       }
       case 'walk': {
+        if (gait) {
+          const hop = gait === 'hop';
+          const phase = t * Math.PI * (hop ? 2.25 : 2.7);
+          const lift = Math.sin(phase) ** 2;
+          const weight = Math.sin(phase);
+          m.dy = -(hop ? 12 : 3) * lift;
+          m.sy = 1 + (lift - 0.5) * (hop ? 0.09 : 0.025);
+          m.sx = 1 - (m.sy - 1) * 0.7;
+          m.rot = (hop ? 0.035 : 0.023) * weight * p.facing;
+          m.headRot = -0.035 * Math.sin(phase - 0.5);
+          break;
+        }
         const s = Math.abs(Math.sin(t * 9));
         m.dy = -s * 10;
         m.sy = 0.95 + 0.08 * s;
@@ -51,7 +63,14 @@
         m.sx = 1.1 - 0.02 * Math.sin(time * 1.6);
         break;
       }
-      case 'drag': { m.sy = 1.12; m.sx = 0.9; break; } // the swing is done by the engine
+      case 'drag': {
+        if (gait) {
+          const stretch = 0.08 * Math.exp(-6 * t) * Math.sin(19 * t);
+          m.sy = 1 + stretch; m.sx = 1 - stretch * 0.6;
+          m.dy = stretch * height;
+        } else { m.sy = 1.12; m.sx = 0.9; }
+        break;
+      }
       case 'fall':
       case 'jump': { m.sy = 1.1; m.sx = 0.92; break; }
       case 'land': {
@@ -62,6 +81,17 @@
       case 'happy':
       case 'pet': {
         if (state === 'pet') { m.rot = 0.06 * Math.sin(time * 7); m.sy = 1 - 0.04 * Math.abs(Math.sin(time * 7)); break; }
+        if (gait) {
+          // Crouch, take off, then absorb the landing with a damped rebound.
+          const u = Math.max(0, Math.min(1, (t - 0.1) / 0.42));
+          const settle = Math.max(0, t - 0.52);
+          const compression = t < 0.1 ? Math.sin(t * Math.PI * 5)
+            : t < 0.52 ? Math.exp(-u * 14) : Math.min(1, settle / 0.045) * Math.exp(-11 * settle) * Math.cos(25 * settle - 1);
+          m.dy = -(gait === 'hop' ? 54 : 40) * 4 * u * (1 - u);
+          m.sy = 1 - 0.14 * compression + 0.04 * Math.sin(Math.PI * u);
+          m.sx = 1 - 0.7 * (m.sy - 1);
+          break;
+        }
         const k = Math.min(t / 0.55, 1);
         if (k < 1) {
           m.dy = -55 * Math.sin(Math.PI * k);
@@ -91,7 +121,6 @@
       }
       case 'squash': { const q = p.squash || 0; m.sy = 1 - 0.45 * q; m.sx = 1 + 0.35 * q; break; }
       case 'turn': {
-        if (p.round) { const k = Math.sin(Math.PI * Math.min(t / 0.7, 1)); m.sx = 1 - 0.3 * k * k; m.dy = -12 * k; break; }
         m.sx = Math.max(0.06, Math.abs(Math.cos(Math.PI * Math.min(t / 0.7, 1))));
         break;
       }
@@ -269,6 +298,82 @@
     const parts = def.parts || null;   // { body, head, pivot: {x, y} } same canvas size as the main image
     const partImgs = {};
     const loads = Object.entries(files).map(async ([s, f]) => { imgs[s] = await loadImage(baseUrl + f); });
+    const stride = def.stride;
+    const morph = def.morph;
+    const pickup = def.pickup;
+    let lift, toss;
+    if (pickup) {
+      const sequence = (dir) => Promise.all(Array.from({ length: 12 }, (_, i) =>
+        loadImage(baseUrl + dir + '/' + i + '.png')));
+      loads.push(Promise.all([sequence('lift'), sequence('toss')]).then(([a, b]) => {
+        lift = a;
+        toss = b;
+      }).catch((e) => console.warn(e.message)));
+    }
+
+    function drawPickup(ctx, p) {
+      const ratio = def.views.idle * scale / pickup.height;
+      const t = p.t;
+      ctx.save();
+      ctx.scale(ratio, ratio);
+      if (p.state === 'drag') {
+        // First four drawings lift the pet. Choose the outward or returning
+        // poses from the pendulum so reversing the mouse reverses the kick.
+        const strength = Math.min(3, Math.round(Math.abs(p.swing) * 6));
+        const returning = p.swing * p.swingV < 0;
+        const pose = strength === 0 && t > 0.4 ? 11 : returning ? 11 - strength : 4 + strength;
+        const i = t < 0.18 ? Math.floor(t / 0.045) : pose;
+        if (i >= 4 && strength && p.swing * pickup.direction < 0) ctx.scale(-1, 1);
+        const top = look.size.h * 0.95 / ratio;
+        const offset = (pickup.liftHeights[i] - top) * Math.min(1, t / 0.18);
+        ctx.translate(0, offset - 3 * Math.sin(t * 6));
+        ctx.drawImage(lift[i], -pickup.gripX[i], -417);
+      } else if (p.state === 'fall') {
+        // Skip the launch on a quiet release. Hold the apex until descent.
+        const launch = Math.abs(p.vx) > 290 || p.vy < 0;
+        const i = launch && t < 0.2 ? Math.floor(t * 20)
+          : 4 + Math.max(0, Math.min(3, Math.floor(p.vy / 210)));
+        if (p.vx < 0) ctx.scale(-1, 1);
+        ctx.drawImage(toss[i], -210, -417);
+      } else {
+        const force = Math.min(1, p.impact / 900);
+        const i = t < 0.08 && force === 1 ? 8 : t < 0.16 ? 9 : t < 0.29 ? 10 : 11;
+        const bounce = force * Math.sin(t * 24) * Math.exp(-7 * t);
+        ctx.scale(1 + 0.12 * bounce, 1 - 0.16 * bounce);
+        ctx.drawImage(toss[i], -210, -417);
+      }
+      ctx.restore();
+    }
+    let transition;
+    if (morph) {
+      const frames = morph.heights.map((_, i) => loadImage(baseUrl + 'morph/' + i + '.png'));
+      loads.push(Promise.all(frames).then((v) => { transition = v; }).catch((e) => console.warn(e.message)));
+    }
+    let steps;
+    if (stride) {
+      const frames = Array.from({ length: stride.frames }, (_, i) => loadImage(baseUrl + 'stride/' + i + '.png'));
+      loads.push(Promise.all(frames).then((v) => { steps = v; }).catch((e) => console.warn(e.message)));
+    }
+    function drawStride(ctx, p) {
+      const cycle = (p.strideDistance ?? p.t * look.walkSpeed) / stride.distance;
+      const index = Math.floor(cycle * steps.length) % steps.length;
+      const frame = steps[index];
+      const ratio = stride.height * scale / frame.height;
+      const x = -stride.anchor.x * ratio; const y = -stride.anchor.y * ratio;
+      const w = frame.width * ratio; const h = frame.height * ratio;
+      const phase = 2 * Math.PI * cycle;
+      const lift = Math.sin(phase) ** 2;
+      ctx.save();
+      if (p.facing < 0) ctx.scale(-1, 1);
+      // The girl's supporting shoe stays planted. The rabbit leaves the floor twice per cycle.
+      if (def.gait === 'hop') ctx.translate(0, -8 * lift);
+      const live = def.live && def.live.stride;
+      if (!live || !drawFace(ctx, frame, x, y, w, h, live, {
+        gaze: p.gaze, turn: p.turn, open: p.open,
+        roll: p.roll - 0.025 * Math.sin(phase - 0.5), ear: p.ear,
+      })) ctx.drawImage(frame, x, y, w, h);
+      ctx.restore();
+    }
     // Front, slight right, right diagonal, profile, rear diagonal, back,
     // left rear diagonal, left profile and left diagonal.
     const views = {};
@@ -276,11 +381,57 @@
       const frames = Array.from({ length: 9 }, (_, i) => loadImage(baseUrl + 'views/' + pose + '/' + i + '.png'));
       loads.push(Promise.all(frames).then((v) => { views[pose] = v; }).catch((e) => console.warn(e.message)));
     }
-    function drawView(ctx, pose, index, height, maxWidth) {
-      const frame = views[pose][index];
+    // where the feet are, so she stays put while the drawings change (the tail makes them lopsided)
+    const feet = new Map();
+    function feetX(frame) {
+      if (feet.has(frame)) return feet.get(frame);
+      const rows = Math.ceil(frame.height * 0.05);
+      const c = document.createElement('canvas'); c.width = frame.width; c.height = rows;
+      const g = c.getContext('2d'); g.drawImage(frame, 0, rows - frame.height);
+      const px = g.getImageData(0, 0, c.width, rows).data;
+      let lo = c.width; let hi = 0;
+      for (let i = 3; i < px.length; i += 4) if (px[i] > 128) { const x = ((i - 3) / 4) % c.width; lo = Math.min(lo, x); hi = Math.max(hi, x); }
+      feet.set(frame, (lo + hi + 1) / 2);
+      return feet.get(frame);
+    }
+    // A negative index is that view mirrored. With an entry in "live" ("idle/0") the face moves too.
+    function drawView(ctx, pose, index, height, maxWidth, p, m) {
+      const n = Math.abs(index); const flip = index < 0 ? -1 : 1;
+      const frame = views[pose][n];
       const ratio = Math.min(height / frame.height, maxWidth / frame.width);
       const w = frame.width * ratio; const h = frame.height * ratio;
-      ctx.drawImage(frame, -w / 2, -h, w, h);
+      const x = -(pose === 'idle' ? feetX(frame) * ratio : w / 2);
+      ctx.save();
+      ctx.scale(flip, 1);
+      const cfg = def.live && def.live[`${pose}/${n}`];
+      const side = p && p.facing * flip; // gaze and roll are measured forwards, the views as seen on screen
+      if (!cfg || !p || !drawFace(ctx, frame, x, -h, w, h, cfg, {
+        gaze: { x: p.gaze.x * side, y: p.gaze.y }, turn: { x: p.lean * flip, y: p.turn.y },
+        roll: (m.headRot + p.roll) * side, ear: p.ear * side, open: p.open,
+      })) ctx.drawImage(frame, x, -h, w, h);
+      ctx.restore();
+    }
+    // Reverse the same sequence when unfolding. Keep the contact point fixed.
+    function drawCurl(ctx, p) {
+      const k = Math.min(1, p.t / 0.6);
+      const u = p.state === 'curl' ? k : 1 - k;
+      const fold = Math.min(1, u / 0.58);
+      const ease = fold * fold * (3 - 2 * fold);
+      const ball = look.ballSize;
+      const height = def.views.idle * scale;
+      const lift = Math.sin(Math.PI * u) ** 2;
+      ctx.save();
+      if (!p.morphing) ctx.translate(0, -18 * lift);
+      if (u < 0.58) {
+        const size = height + (ball - height) * ease;
+        ctx.scale(1 + 0.32 * ease, 1);
+        drawView(ctx, 'idle', p.view ?? 0, size, look.size.w, p, { headRot: 0 });
+      } else {
+        const bounce = Math.sin(Math.PI * (u - 0.58) / 0.42);
+        ctx.scale(1 + 0.08 * bounce, 1 - 0.08 * bounce);
+        drawView(ctx, 'ball', 0, ball, ball);
+      }
+      ctx.restore();
     }
     if (parts) {
       for (const k of ['body', 'head']) loads.push(loadImage(baseUrl + parts[k]).then((i) => { partImgs[k] = i; }));
@@ -291,13 +442,39 @@
       ballSize: def.ballSize || 46,
       ready: Promise.all(loads).then(() => {
         look.size = { w: imgs.idle.width * scale, h: imgs.idle.height * scale };
+        if (transition) look.morphFrom = morph.from;
+        look.hasPickup = !!(lift && toss);
       }),
+      drawMorph(ctx, progress) {
+        // Keep feet planted and ease the height between successive drawings.
+        const { heights, anchor: pivot } = morph;
+        const pos = Math.min(progress * transition.length, transition.length - 1);
+        const i = Math.floor(pos);
+        const frame = transition[i];
+        const height = heights[i] + ((heights[i + 1] ?? heights[i]) - heights[i]) * (pos - i);
+        const ratio = def.views.idle * scale / heights.at(-1);
+        const sy = ratio * height / heights[i];
+        ctx.drawImage(frame, -pivot.x * ratio, -pivot.y * sy, frame.width * ratio, frame.height * sy);
+      },
       lines: def.lines,
       walkSpeed: def.walkSpeed || 70,
       duration: (s) => ONE_SHOT[s] || null,
       after: (s) => AFTER[s] || 'idle',
       draw(ctx, p) {
-        const m = motion(p);
+        if (look.hasPickup && !p.manualView && (p.state === 'drag' ||
+            (p.state === 'fall' && p.fromDrag) || (p.state === 'land' && p.impact != null))) {
+          drawPickup(ctx, p);
+          return;
+        }
+        if (steps && p.state === 'walk' && p.view == null) {
+          drawStride(ctx, p);
+          return;
+        }
+        if ((p.state === 'curl' || p.state === 'uncurl') && views.idle && views.ball) {
+          drawCurl(ctx, p);
+          return;
+        }
+        const m = motion(p, def.gait, look.size.h);
         // turning round: show the back view in the middle of the turn, if there is one
         let pose = p.state;
         if (pose === 'turn') pose = (p.t > 0.2 && p.t < 0.5 && imgs.back) ? 'back' : 'idle';
@@ -309,14 +486,16 @@
         if (p.state === 'turn' && views.idle && view == null) {
           // The engine reverses facing halfway through the turn.
           const start = p.t < 0.35 ? p.facing : -p.facing;
-          const step = Math.min(6, Math.floor(p.t * 10));
+          const progress = Math.min(1, p.t / 0.7);
+          const step = Math.round(3 - 3 * Math.cos(Math.PI * progress));
           view = start > 0 ? 2 + step : 8 - step;
           m.sx = 1;
+          m.dy = -7 * Math.sin(Math.PI * progress) ** 2;
         }
         if (view != null && views[poseName]) {
           ctx.save();
           applyMotion(ctx, m, h);
-          drawView(ctx, poseName, view, def.views[poseName] * scale, w);
+          drawView(ctx, poseName, view, def.views[poseName] * scale, w, p, m);
           ctx.restore();
           return;
         }
@@ -348,9 +527,13 @@
       },
       drawBall(ctx, p) {
         if (imgs.ball) {
-          const b = look.ballSize; const bounce = Math.abs(Math.sin(p.time * 5));
+          const b = look.ballSize;
+          const bounce = Math.sin(p.time * 5) ** 2;
           const r = imgs.ball.height / imgs.ball.width;
-          ctx.save(); ctx.scale(1 / (0.92 + 0.08 * bounce), 0.92 + 0.08 * bounce);
+          ctx.save();
+          if (p.state === 'walk') ctx.translate(0, -8 * bounce);
+          const sy = p.state === 'walk' ? 0.92 + 0.12 * bounce : 1 + 0.024 * Math.sin(p.time * 2.4);
+          ctx.scale(1 / sy, sy);
           if (p.view != null && views.ball) drawView(ctx, 'ball', p.view, b, b);
           else ctx.drawImage(imgs.ball, -b / 2, -b * r, b, b * r);
           ctx.restore();

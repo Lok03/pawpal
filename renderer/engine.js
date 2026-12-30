@@ -20,7 +20,7 @@
   const AWAY_SECONDS = 180;      // you're "away" after 3 minutes without mouse/keyboard
   const DOUBLE_CLICK_MS = 260;
   const JUMP_CHANCE = { off: 0, rarely: 0.05, sometimes: 0.15, often: 0.35 };
-  const BUSY = ['drag', 'fall', 'jump', 'peek', 'edgewalk', 'fly', 'curl', 'uncurl'];
+  const BUSY = ['drag', 'fall', 'jump', 'peek', 'edgewalk', 'fly', 'curl', 'uncurl', 'morph'];
 
   const canvas = document.getElementById('stage');
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
@@ -29,6 +29,9 @@
   let info = null;
   let look = null;
   let lookKey = '';
+  let previousForm = null;
+  const MORPH_DURATION = 0.72;
+  let artRequest = 0;
   let scale = 1;
   let settings = { windowJumps: 'sometimes', reminders: {}, helpers: 3, activity: 50, sound: {} };
   let perches = [];   // visible top edges of other windows: { id, x, y, segs: [[x1, x2]] }
@@ -39,6 +42,7 @@
   const pet = {
     x: 0, y: 0, vx: 0, vy: 0, facing: 1, state: 'idle', t: 0,
     targetX: null,
+    strideDistance: 0, // distance travelled at 100% size, independent of refresh rate
     perch: null,       // { id, wx } when sitting on a window
     peek: null,        // { side: -1 | 1, amount } when hiding at a screen edge
     ball: false,       // curled up into a ball
@@ -49,17 +53,19 @@
     meal: null,        // { x, y, full, phase, t }
     swing: 0, swingV: 0, // pendulum when held by the scruff
     squash: 0, headTilt: 0,
-    fromDrag: false, turned: false,
+    fromDrag: false, impact: null, turned: false,
   };
-  const mouse = { x: -1, y: -1, vx: 0, lastVx: 0, over: false, capture: false, movedAt: -9999 };
+  const mouse = { x: -1, y: -1, over: false, capture: false, movedAt: -9999 };
   let press = null;   // { x, y, offX, offY, dragging, samples, target, hand }
   let pendingClick = null;
+  let pressDepth = 0;
   let nextIdleThink = 3;
   let rub = 0; let rubbing = 0;
   const blink = { next: 2 + Math.random() * 3, until: 0 };
   let bubbleTimer = 0;
   let time = 0;
   let viewIndex = 0; let viewUntil = 0; let viewScroll = 0;
+  let lookLevel = 0; // which way the head is turned on screen: -2 far left ... 2 far right
   let puffs = [];
   let floats = [];
   let cushionK = 0;
@@ -114,7 +120,9 @@
   }
 
   async function applyInfo(next) {
-    const first = !info;
+    const request = ++artRequest;
+    const first = !look;
+    const oldName = info && info.pet.name;
     const prevFloor = info && info.screen.floor;
     const from = info && info.screen;
     info = next;
@@ -125,12 +133,19 @@
     if (key !== lookKey) {
       const l = createLook(next.pet);
       try { await l.ready; } catch (e) { console.error(e); say(`Can't load art: ${e.message}`, 5); return; }
+      if (request !== artRequest) return;
       const morphing = look && !first;
+      const animate = morphing && next.forms?.includes(oldName) && oldName !== next.pet.name
+        && !pet.ball && !pet.meal && !BUSY.includes(pet.state);
+      if (animate) previousForm = { name: oldName, look };
       look = l; lookKey = key;
       viewUntil = 0;
       Props.load(next.pet.def.props, next.pet.baseUrl);
       helpers.setLook(next.pet.def, next.pet.baseUrl);
-      if (morphing) { puff(); pet.ball = false; setState('happy'); }
+      if (animate) {
+        pet.lap = null;
+        setState('morph');
+      } else if (morphing && pet.state !== 'drag') { puff(); pet.ball = false; setState('happy'); }
     }
     if (first) {
       pet.x = next.savedX != null ? next.savedX : (next.screen.left + next.screen.right) / 2;
@@ -214,6 +229,9 @@
   /* ---------- small helpers ---------- */
   function setState(s) {
     if (pet.state === s) return;
+    if (pet.state === 'morph') previousForm = null;
+    if (pet.state === 'land') pet.impact = null;
+    if (s === 'walk' || s === 'edgewalk') pet.strideDistance = 0;
     pet.state = s; pet.t = 0; pet.turned = false;
   }
   function canAct() { return !BUSY.includes(pet.state) && pet.state !== 'drag' && !pet.ball && !pet.meal; }
@@ -253,8 +271,7 @@
     bubble.classList.add('show');
     bubbleTimer = seconds;
   }
-  function puff() {
-    const cy = pet.y - petH() / 2;
+  function puff(cy = pet.y - petH() / 2) {
     for (let i = 0; i < 10; i++) {
       const a = (i / 10) * Math.PI * 2;
       puffs.push({ x: pet.x, y: cy, vx: Math.cos(a) * 160, vy: Math.sin(a) * 120, life: 0.55, r: 10 + Math.random() * 10 });
@@ -285,7 +302,6 @@
   function morph(name) {
     if (!name || BUSY.includes(pet.state) || pet.state === 'drag') return;
     if (pet.state === 'sleep') wake();
-    puff();
     desk.switchPet(name);
   }
   function nextForm() {
@@ -530,9 +546,9 @@
         if (pet.state === 'type' || hand || settings.quiet || Radial.isOpen()) break;
         // look back at the mouse when it goes behind
         const dx = mouse.x - pet.x;
-        if (!pet.ball && Math.abs(dx) > 80 && Math.abs(dx) < 500 && Math.sign(dx) !== pet.facing && Math.abs(mouse.y - pet.y) < 400) {
+        if (!pet.ball && Math.abs(dx) > 80 && Math.abs(dx) < 500 && Math.sign(dx) !== pet.facing && Math.abs(mouse.y - pet.y) < 400 && !hasViews()) {
           lookBack += dt;
-          if (lookBack > (looksRound() ? 2.5 : 0.7)) { lookBack = 0; setState('turn'); break; }
+          if (lookBack > 0.7) { lookBack = 0; setState('turn'); break; }
         } else lookBack = 0;
         if (pet.t > nextIdleThink) {
           nextIdleThink = (3 + Math.random() * 7) / Math.max(0.3, activity());
@@ -553,10 +569,19 @@
       case 'walk': {
         const dir = Math.sign(pet.targetX - pet.x);
         pet.facing = dir || pet.facing;
-        pet.x += dir * look.walkSpeed * scale * (pet.ball ? 1.3 : 1) * dt;
-        if (Math.sign(pet.targetX - pet.x) !== dir) {
+        const distance = Math.abs(pet.targetX - pet.x);
+        const ease = Math.min(1, 0.35 + pet.t * 4, 0.35 + distance / (14 * scale));
+        const step = look.walkSpeed * scale * (pet.ball ? 1.3 : ease) * dt;
+        const travelled = Math.min(distance, step);
+        pet.strideDistance += travelled / scale;
+        pet.x += dir * travelled;
+        if (distance <= step) {
           pet.x = pet.targetX;
-          if (pet.lap && pet.lap.length) { pet.targetX = pet.lap.shift(); break; }
+          if (pet.lap && pet.lap.length) {
+            pet.targetX = pet.lap.shift();
+            if (hasViews() && !pet.ball) setState('turn');
+            break;
+          }
           pet.lap = null;
           setState('idle');
           if (!pet.perch) desk.saveX(pet.x);
@@ -564,7 +589,9 @@
         break;
       }
       case 'edgewalk': {
-        pet.edge.s += look.walkSpeed * scale * 1.5 * dt;
+        const travelled = look.walkSpeed * 1.5 * dt;
+        pet.strideDistance += travelled;
+        pet.edge.s += travelled * scale;
         if (pet.edge.s >= pet.edge.end) {
           const p = edgePose(pet.edge.end);
           pet.edge = null; pet.x = p.x; pet.y = info.screen.floor; setState('happy'); say('Back home!');
@@ -616,9 +643,21 @@
       }
       case 'pet': if (rubbing <= 0) setState('idle'); break;
       case 'sing': if (pet.t > 5.5) setState('idle'); break;
+      case 'morph':
+        if (pet.t >= MORPH_DURATION / 2 && pet.t - dt < MORPH_DURATION / 2) {
+          if (look.morphFrom === previousForm.name) Sound.play('morph');
+          else puff(pet.y - (look.ballSize / 2 + 26) * scale);
+        }
+        if (pet.t >= MORPH_DURATION) setState('idle');
+        break;
+      case 'land':
+        if (oneShot && pet.t >= oneShot) {
+          setState(pet.impact != null && pet.impact <= 900 ? 'turn' : look.after('land'));
+        }
+        break;
       case 'turn':
         if (pet.t >= 0.35 && !pet.turned) { pet.turned = true; pet.facing = -pet.facing; }
-        if (pet.t >= 0.7) setState('idle');
+        if (pet.t >= 0.7) setState(pet.lap ? 'walk' : 'idle');
         break;
       case 'curl': if (pet.t >= 0.6) { pet.ball = true; setState('idle'); say('Boing~', 1); } break;
       default:
@@ -629,11 +668,13 @@
 
   function landed(vy) {
     const hard = vy > 900;
+    if (pet.fromDrag && look.hasPickup && !pet.ball) pet.impact = Math.max(0, vy);
     pet.vx = 0; pet.vy = 0;
     if (hard) {
       setState(pet.ball ? 'idle' : 'land'); Sound.play('land');
       helpers.list().forEach((h) => { if (h.state === 'idle') { h.state = 'dizzy'; h.t = 0; } });
-    } else if (pet.fromDrag && !pet.ball) setState('turn');
+    } else if (pet.impact != null) setState('land');
+    else if (pet.fromDrag && !pet.ball) setState('turn');
     else setState(pet.perch && !pet.ball ? 'happy' : 'idle');
     pet.fromDrag = false;
   }
@@ -680,7 +721,7 @@
 
   document.addEventListener('mousemove', (e) => {
     const dx = e.clientX - mouse.x; const dy = e.clientY - mouse.y;
-    mouse.vx = dx; mouse.x = e.clientX; mouse.y = e.clientY;
+    mouse.x = e.clientX; mouse.y = e.clientY;
     mouse.movedAt = performance.now();
     if (press) {
       if (press.newScreen) { press.newScreen = false; press.samples = []; } // or it looks like a mighty throw
@@ -699,7 +740,7 @@
       if (press.dragging) {
         if (press.target) helpers.dragTo(press.target, mouse.x, mouse.y);
         else {
-          pet.x = mouse.x + press.offX; pet.y = mouse.y + press.offY;
+          followGrip();
           if (mouse.x < 0 || mouse.y < 0 || mouse.x >= window.innerWidth || mouse.y >= window.innerHeight) desk.crossTo(mouse.x, mouse.y);
         }
       }
@@ -721,6 +762,14 @@
     }
   });
 
+  function followGrip() {
+    // Ease from the point grabbed to the hanging pose, even if the hand stops.
+    const u = press.easeGrip ? Math.min(1, pet.t / 0.18) : 1;
+    const rest = (1 - u) ** 3;
+    pet.x = mouse.x + press.offX * rest;
+    pet.y = mouse.y + press.offY * rest + petH() * (pet.ball ? 0.5 : 0.95) * (1 - rest);
+  }
+
   function startDrag() {
     press.dragging = true;
     clearTimeout(pendingClick); pendingClick = null;
@@ -730,10 +779,12 @@
     reset();
     pet.meal = null; pet.autoSleep = false; pet.squash = 0; pet.headTilt = 0;
     // picked up by the scruff: hang just below the mouse
-    press.offX = 0; press.offY = pet.ball ? petH() * 0.5 : petH() * 0.95;
-    pet.x = mouse.x; pet.y = mouse.y + press.offY;
+    press.easeGrip = look.hasPickup && !pet.ball;
+    pet.fromDrag = false;
+    press.swingX = mouse.x;
     pet.swing = 0; pet.swingV = 0;
     setState('drag');
+    followGrip();
     Sound.play('lift');
   }
 
@@ -819,7 +870,10 @@
     if (gentle) {
       for (const w of perches) {
         if (pet.y > w.y - 60 && pet.y < w.y + 30 && w.segs.some(([s, e]) => pet.x >= s + 10 && pet.x <= e - 10)) {
-          sitOn(w); setState(pet.ball ? 'idle' : 'turn'); return;
+          sitOn(w);
+          pet.fromDrag = true;
+          landed(0);
+          return;
         }
       }
     }
@@ -962,14 +1016,23 @@
       if (pet.y < groundY()) setState('fall'); else pet.y = groundY();
     }
     // the pendulum swing while held by the scruff
-    if (pet.state === 'drag') {
-      const ax = mouse.vx - mouse.lastVx;
-      pet.swingV += (-16 * Math.sin(pet.swing) - 3 * pet.swingV - ax * 0.6) * dt;
-      pet.swing = Math.max(-1, Math.min(1, pet.swing + pet.swingV * dt));
+    if (pet.state === 'drag' && press && dt > 0) {
+      if (press.easeGrip) followGrip();
+      // Sample the hand once per frame, regardless of mouse event frequency.
+      const target = Math.max(-0.65, Math.min(0.65, (mouse.x - press.swingX) / (dt * scale * 1500)));
+      press.swingX = mouse.x;
+      for (let left = dt; left > 0; left -= 1 / 120) {
+        const h = Math.min(left, 1 / 120);
+        pet.swingV += ((target - pet.swing) * 100 - 11 * pet.swingV) * h;
+        pet.swing += pet.swingV * h;
+      }
     }
-    mouse.lastVx = mouse.vx; mouse.vx *= 0.5;
 
     blink.next -= dt;
+    // React during the double-click window without triggering a single-click action.
+    const pressed = press && !press.target && !press.dragging && !press.hand && !pet.ball
+      && (pet.state === 'idle' || pet.state === 'walk');
+    pressDepth += ((pressed ? 1 : 0) - pressDepth) * (1 - Math.exp(-28 * dt));
     if (blink.next <= 0) { blink.until = time + 0.18; blink.next = 2.5 + Math.random() * 4; }
     updateGaze(dt);
 
@@ -987,11 +1050,16 @@
     const p = {
       state: pet.state === 'peek' ? 'idle' : pet.state === 'edgewalk' ? 'walk' : pet.state,
       t: pet.state === 'edgewalk' ? time : pet.t,
+      strideDistance: pet.strideDistance,
+      vx: pet.vx, vy: pet.vy, fromDrag: pet.fromDrag, impact: pet.impact,
+      swing: pet.swing, swingV: pet.swingV,
+      manualView: time < viewUntil,
       time, facing: pet.facing, gaze: eyes, turn: head, roll: head.roll,
-      view: time < viewUntil ? viewIndex : null,
+      view: time < viewUntil ? viewIndex : lookView(),
+      lean: (head.x * pet.facing - LEVELS[lookLevel + 2]) * 1.5,
       ear: head.ear + 0.012 * Math.sin(time * 1.7) + (time - earFlick < 0.5 ? 0.07 * Math.sin((time - earFlick) * 25) * (1 - (time - earFlick) * 2) : 0),
       open: Math.min(1, Math.abs(time - (blink.until - 0.09)) / 0.09),
-      blink: time < blink.until, round: looksRound(), squash: pet.squash, headTilt: pet.headTilt,
+      blink: time < blink.until, squash: pet.squash, headTilt: pet.headTilt,
     };
     ctx.save();
     if (pet.state === 'peek') {
@@ -1011,12 +1079,24 @@
     } else {
       ctx.translate(pet.x, pet.y);
       if (pet.state === 'drag' && !pet.ball) {
-        const h = petH();
-        ctx.translate(0, -h); ctx.rotate(pet.swing); ctx.translate(0, h);
+        const animated = look.hasPickup && !p.manualView;
+        const h = petH() * (animated ? 0.95 : 1);
+        ctx.translate(0, -h);
+        ctx.rotate(pet.swing * (animated ? 0.35 : 1));
+        ctx.translate(0, h);
       }
     }
     ctx.scale(scale, scale);
-    if (pet.ball || (pet.state === 'curl' && pet.t > 0.45)) look.drawBall(ctx, p);
+    if (pressDepth > 0.001 && !BUSY.includes(pet.state)) ctx.scale(1 + 0.035 * pressDepth, 1 - 0.055 * pressDepth);
+    if (pet.state === 'morph' && look.morphFrom === previousForm.name) {
+      look.drawMorph(ctx, pet.t / MORPH_DURATION);
+    } else if (pet.state === 'morph') {
+      const progress = pet.t / MORPH_DURATION;
+      const before = progress < 0.5;
+      const form = before ? previousForm.look : look;
+      ctx.translate(0, -26 * Math.sin(Math.PI * progress) ** 2);
+      form.draw(ctx, { ...p, morphing: true, state: before ? 'curl' : 'uncurl', t: (before ? progress : progress - 0.5) * 1.2 });
+    } else if (pet.ball || (pet.state === 'curl' && pet.t > 0.45 && !hasViews())) look.drawBall(ctx, p);
     else look.draw(ctx, p);
     ctx.restore();
 
@@ -1055,8 +1135,17 @@
     refreshHover();
   }
 
-  // can this pet turn its head to both sides? (see "ball" in face.js)
-  const looksRound = () => !!(info.pet.def.live && info.pet.def.live.idle && info.pet.def.live.idle.ball);
+  // Pets with "views" have a drawing for each side: pick the one for where the head points.
+  const hasViews = () => !!info.pet.def.views;
+  const LEVELS = [-0.85, -0.4, 0, 0.4, 0.85];
+  function lookView() {
+    if (!hasViews() || ['turn', 'sleep', 'yawn', 'peek', 'edgewalk', 'curl', 'uncurl'].includes(pet.state)) return null;
+    const x = head.x * pet.facing; const now = Math.sign(x) === Math.sign(lookLevel) ? Math.abs(lookLevel) : 0;
+    const past = (edge, there) => Math.abs(x) > edge + (there ? -0.05 : 0.05); // no flickering at the edges
+    lookLevel = (past(0.62, now === 2) ? 2 : past(0.2, now > 0) ? 1 : 0) * Math.sign(x);
+    if (pet.state === 'walk' && !pet.ball) return null; // keep the stride forward while the eyes follow the cursor
+    return [-2, 8, 0, 1, 2][lookLevel + 2];
+  }
 
   // Follow the cursor while it's close and moving. Otherwise look somewhere and
   // hold it for a few seconds, like an animal: a quick turn, then still.
@@ -1077,21 +1166,24 @@
     } else if (d < 700 && performance.now() - mouse.movedAt < 2500) {
       to = { x: (gx / (d + 90)) * pet.facing, y: gy / (d + 90), roll: 0, head: 1 };
       glance.next = 0;
+    } else if (hasViews() && (pet.state === 'walk' || pet.state === 'turn')) {
+      to = { x: 1, y: 0, roll: 0, head: 1 }; // where she's going
+      glance.next = 0;
     } else if (settings.quiet) {
       Object.assign(glance, { x: 0, y: 0, roll: 0, next: 0 });
     } else if (time > glance.next) {
       const pick = Math.random();
       glance.head = pick < 0.25 ? 0 : 1; // sometimes only the eyes move
-      glance.x = pick < 0.25 ? Math.random() * 2 - 1 : pick < 0.5 ? 0 : (pick < 0.75 ? 1 : -1) * (0.6 + Math.random() * 0.4);
+      glance.x = pick < 0.25 ? Math.random() * 2 - 1 : pick < 0.5 ? 0 : (pick < 0.75 ? 1 : -1) * (0.35 + Math.random() * 0.65);
       glance.y = Math.random() * 0.8 - 0.45;
       glance.roll = Math.random() < 0.35 ? (Math.random() < 0.5 ? -1 : 1) * (0.07 + Math.random() * 0.07) : 0;
       glance.next = time + 2 + Math.random() * 3.5;
       if (Math.random() < 0.25) earFlick = time;
     }
-    const fast = Math.min(1, dt * 22);
+    const fast = 1 - Math.exp(-27 * dt);
     eyes.x += (to.x - eyes.x) * fast; eyes.y += (to.y - eyes.y) * fast;
     // small changes only move the eyes; the head follows once it's worth it
-    const hx = to.x * to.head; const hy = to.y * to.head;
+    const hx = to.head ? to.x : aim.x; const hy = to.head ? to.y : aim.y;
     if (Math.hypot(hx - aim.x, hy - aim.y) > 0.22) {
       if (Math.abs(hx - aim.x) > 0.8 && time > blink.until) { blink.until = time + 0.2; blink.next = 2.5 + Math.random() * 4; } // eyes close on a big turn
       aim.x = hx; aim.y = hy;
@@ -1117,7 +1209,8 @@
     if (!puffs.length) return;
     ctx.save();
     for (const p of puffs) {
-      p.life -= dt; p.x += p.vx * dt; p.y += p.vy * dt; p.vx *= 0.92; p.vy *= 0.92; p.r += 30 * dt;
+      const damping = Math.pow(0.92, dt * 60);
+      p.life -= dt; p.x += p.vx * dt; p.y += p.vy * dt; p.vx *= damping; p.vy *= damping; p.r += 30 * dt;
       ctx.globalAlpha = Math.max(0, p.life / 0.55) * 0.85;
       ctx.fillStyle = '#FFFFFF'; ctx.strokeStyle = '#D9CFC4'; ctx.lineWidth = 2;
       ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
