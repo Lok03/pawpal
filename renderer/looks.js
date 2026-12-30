@@ -356,10 +356,38 @@
       const frames = morph.heights.map((_, i) => loadImage(baseUrl + 'morph/' + i + '.png'));
       loads.push(Promise.all(frames).then((v) => { transition = v; }).catch((e) => console.warn(e.message)));
     }
+    // Match the painted stride to the standing palette once, before texture upload.
+    function gradeStride(frames, curves) {
+      const tables = curves.map(points => Uint8ClampedArray.from({length:256}, (_, x) => {
+        const i = points.findIndex(([end]) => x <= end);
+        if (i === 0) return points[0][1];
+        const [a,b] = points[i-1], [c,d] = points[i];
+        return b + (x-a)*(d-b)/(c-a);
+      }));
+      return frames.map(frame => {
+        const surface = document.createElement('canvas');
+        surface.width = frame.width; surface.height = frame.height;
+        const ctx = surface.getContext('2d');
+        ctx.drawImage(frame,0,0);
+        const pixels = ctx.getImageData(0,0,frame.width,frame.height);
+        const data = pixels.data;
+        for (let i=0; i<data.length; i+=4) {
+          if (!data[i+3]) continue;
+          data[i] = tables[0][data[i]];
+          data[i+1] = tables[1][data[i+1]];
+          data[i+2] = tables[2][data[i+2]];
+        }
+        ctx.putImageData(pixels,0,0);
+        return surface;
+      });
+    }
     let steps;
     if (stride) {
       const frames = Array.from({ length: stride.frames }, (_, i) => loadImage(baseUrl + 'stride/' + i + '.png'));
-      loads.push(Promise.all(frames).then((v) => { steps = v; }).catch((e) => console.warn(e.message)));
+      loads.push(Promise.all(frames).then(v => {
+        steps = v;
+        if (stride.toneCurves) steps = gradeStride(v,stride.toneCurves);
+      }).catch((e) => console.warn(e.message)));
     }
     function drawStride(ctx, p) {
       const cycle = (p.strideDistance ?? p.t * look.walkSpeed) / stride.distance;
@@ -489,7 +517,7 @@
           PetRig.paint(ctx,views.idle[0],def.live['idle/0'],height,{...p,roll:p.roll+m.headRot});
           ctx.restore(); return;
         }
-        if (look.hasHands && (['type','sing','stretch','fish','clean','climb'].includes(p.state) || (p.state === 'eat' && p.meal))) {
+        if (look.hasHands && (['type','sing','read','dance','stretch','fish','clean','climb'].includes(p.state) || (p.state === 'eat' && p.meal))) {
           drawActivity(ctx, p, views.idle[0], def.live['idle/0'], def.views.idle * scale);
           return;
         }

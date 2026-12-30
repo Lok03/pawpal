@@ -382,7 +382,7 @@ function petMenu() {
 
 // Right-click on the pet. ctx comes from the page: what the pet is doing now.
 function buildPetMenu(ctx) {
-  const { forms } = petInfo();
+  const { pet, forms } = petInfo();
   const nextForm = forms.length > 1 ? forms[(forms.indexOf(state.pet) + 1) % forms.length] : null;
   const items = [];
   if (ctx.state === 'sleep') items.push({ label: 'Wake up', click: () => command('wake') });
@@ -401,6 +401,7 @@ function buildPetMenu(ctx) {
       { type: 'separator' },
       { label: 'Tilt head', click: () => command('tilt') },
       { label: 'Eat', click: () => command('eat') },
+      { label: 'Read a book', visible: !!pet.def.activityRig, click: () => command('read') },
       { label: 'Sing', click: () => command('sing') },
       { label: 'Fly', click: () => command('fly') },
       { label: 'Curl into a ball', click: () => command('ball') },

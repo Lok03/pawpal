@@ -4,6 +4,12 @@
 /* global window, Audio, AudioContext */
 (function () {
   let ac = null;
+  let snoring;
+  function stopSnore() {
+    if (!snoring) return;
+    snoring.gain.gain.setTargetAtTime(0,ac.currentTime,0.025);
+    snoring = null;
+  }
   let enabled = false;
   let volume = 0.5;
   let custom = {}; // name -> URL
@@ -46,6 +52,25 @@
     lift: () => { tone(500, 760, 0.15, 'triangle', 0.18); },
     whee: () => { tone(400, 1400, 0.35, 'sawtooth', 0.06); },
     morph: () => { noise(0.35, 0.25, 900); tone(300, 1200, 0.3, 'sine', 0.12); },
+    snore: () => {
+      const a = ctx(), t = a.currentTime;
+      const source = a.createBufferSource(), gain = a.createGain();
+      const sample = a.createBuffer(1, Math.ceil(a.sampleRate*1.8), a.sampleRate);
+      const data = sample.getChannelData(0);
+      let phase = 0, air = 0;
+      for (let i=0; i<data.length; i++) {
+        const s = i/a.sampleRate, swell = Math.sin(Math.PI*s/1.8);
+        phase += 2*Math.PI*(108 + 43*swell + 4*Math.sin(56*s))/a.sampleRate;
+        air += 0.075*(Math.random()*2-1-air);
+        data[i] = swell*swell*(air + 0.15*Math.sin(phase)*(0.7+0.3*Math.sin(s*57)));
+      }
+      source.buffer = sample;
+      gain.gain.value = volume*0.42;
+      source.connect(gain).connect(a.destination);
+      snoring = {gain};
+      source.onended = () => { if (snoring?.gain === gain) snoring = null; };
+      source.start(t);
+    },
     yawn: () => { tone(420, 220, 0.9, 'triangle', 0.12); },
     chime: () => { tone(880, 880, 0.35, 'sine', 0.2); tone(1320, 1320, 0.5, 'sine', 0.16, 0.18); },
     sneeze: () => { noise(0.05, 0.1, 2500); noise(0.18, 0.3, 1800, 0.15); },
@@ -57,8 +82,10 @@
   };
 
   window.Sound = {
+    stopSnore,
     configure({ on, vol, files, baseUrl }) {
       enabled = !!on;
+      if (!enabled || vol === 0) stopSnore();
       if (vol != null) volume = Math.max(0, Math.min(1, vol));
       custom = {};
       for (const [k, f] of Object.entries(files || {})) custom[k] = baseUrl + f;

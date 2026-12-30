@@ -28,6 +28,48 @@
     c.restore();
   }
 
+  // A four-second spread: three lines of text, then a page lifting over the spine.
+  function storybook(c, t, lap, reach) {
+    const turn = t < 8 ? ease(((t%4)-3.3)/0.7) : 0;
+    const curl = Math.sin(turn*Math.PI);
+    const show = ease(t/0.45)*ease((12-t)/0.45);
+    const y = lap-5 + Math.sin(t*2)*0.8 + (1-show)*14;
+    c.save();
+    c.translate(0,y);
+    c.scale(show,show);
+    c.lineJoin = 'round';
+    function leaf(x, top, bottom, fill, edge, bend) {
+      c.beginPath(); c.moveTo(0,top);
+      c.quadraticCurveTo(x/2,top-6-bend,x,top-4-bend);
+      c.lineTo(x,bottom-4-bend);
+      c.quadraticCurveTo(x/2,bottom-6-bend,0,bottom);
+      c.closePath(); c.fillStyle=fill; c.fill();
+      c.strokeStyle=edge; c.lineWidth=1; c.stroke();
+    }
+    for (const side of [-1,1]) {
+      c.save(); c.scale(side,1);
+      leaf(26,-9,16,'#448782','#533c38',0);
+      leaf(24,-11,13,'#efd6ab','#936347',0);
+      leaf(23,-12,11,'#fff5d9','#bc9467',0);
+      c.strokeStyle='#c19b75'; c.lineWidth=1.1;
+      for (let i=0;i<3;i++) {
+        c.beginPath(); c.moveTo(4,2+i*3); c.lineTo(i===2?12:18,i*3); c.stroke();
+      }
+      if (side===1) {
+        oval(c,11,-7,3,3,'#f5b658');
+        oval(c,15,-6,2,1.5,'#eba092');
+      } else {
+        oval(c,12,-7,3,3,'#8eb6a0');
+        oval(c,9,-8,2,2,'#5e9689');
+      }
+      c.restore();
+    }
+    if (turn>0 && turn<1) leaf(23*Math.cos(turn*Math.PI),-12,11,'#fff9e5','#cba57b',10*curl);
+    c.restore();
+    reach(-1,-24,y+4);
+    reach(1,24-16*curl,y+4-11*curl);
+  }
+
   window.drawActivity = function(c, p, frame, cfg, height) {
     const bunny = !!cfg.ears;
     const k = height / frame.height;
@@ -38,7 +80,7 @@
     const {lift,chew}=eating?Kitchen.pose(p.meal):{lift:0,chew:0};
     const beat = Math.sin(t * 6.4);
     const tap = p.rig.tap;
-    const nod = eating ? lift * 2 + chew : singing ? beat * 1.7 : tap * 1.3;
+    const nod = eating ? lift * 2 + chew : singing ? beat * 1.7 : p.state === 'read' ? 1.8 + Math.sin(t*1.57) : tap * 1.3;
     const mouth = (bunny ? 201 : 170) * k - height + nod;
     const shoulder = (bunny ? 260 : 247) * k - height;
     const lap = (bunny ? 282 : 293) * k - height;
@@ -92,6 +134,15 @@
       const mx = 10 + 2 * beat;
       Props.mic(c,mx,mouth+5,0.76,0.26);
       arm(c,frame,bunny,1,mx-3,mouth+15,shoulder);
+    } else if (p.state === 'dance') {
+      const swing = Math.sin(p.time*7);
+      const chorus = Math.sin(p.time*3.5);
+      for (const side of [-1,1]) {
+        const lift = (1+side*swing)*0.5;
+        reach(side,side*(26+9*lift+4*chorus),shoulder+11-26*lift);
+      }
+    } else if (p.state === 'read') {
+      storybook(c,t,lap,reach);
     } else if (eating) {
       Kitchen.serve(c,p.meal,lap,mouth,reach);
     } else if(p.state==='settle'){

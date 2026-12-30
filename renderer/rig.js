@@ -13,13 +13,13 @@
       return n.x;
     }
     return function advance(dt,time,state,head,velocity,typing) {
-      const rest=['idle','tilt','type','eat','sing','stretch','clean','fish'].includes(state);
+      const rest=['idle','tilt','type','eat','sing','read','dance','stretch','clean','fish'].includes(state);
       const weight=spring('hips',rest?Math.sin(time*1.08)*1.6+head.x*1.8:0,dt,38,11);
       const shoulder=spring('shoulder',weight*1.4+Math.sin(time*2.26)*0.5,dt,70,14);
       const drive=-head.vx*0.025+Math.max(-0.12,Math.min(0.12,velocity/6000));
       const ears=[spring('l',drive+0.04*Math.sin(time*1.83),dt,103,10),spring('r',drive-0.032*Math.sin(time*1.67),dt,86,9)];
       const work=spring('work',state==='type'?1:0,dt,175,23);
-      const reach=['type','eat','sing','stretch','fish','clean','climb'].includes(state);
+      const reach=['type','eat','sing','read','dance','stretch','fish','clean','climb'].includes(state);
       const hands=Math.min(1,Math.max(0,spring('hands',reach?1:0,dt,195,24)));
       return {weight,shoulder,ears,hands,work:Math.min(1,Math.max(0,work)),tap:spring('tap',typing,dt,280,25)};
     };

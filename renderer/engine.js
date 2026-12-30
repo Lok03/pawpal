@@ -72,7 +72,7 @@
   let hand = null;    // petting hand mode: { since }
   let home = null, chaseAfter = 0, dancingUntil = 0;
   let nextBond = 0, rollAngle = 0, night = false, nextClock = 0;
-  const dancing = () => !settings.quiet && (time < dancingUntil || helpers.family.mode === 'dance');
+  const dancing = () => !settings.quiet && (time < danceEnd || time < dancingUntil || helpers.family.mode === 'dance');
   function bond() {
     if (time < nextBond || settings.quiet) return;
     nextBond = time + 4;
@@ -81,6 +81,7 @@
   }
   function group(mode) {
     if (settings.quiet) { say('Quiet mode is on'); return; }
+    danceEnd = 0;
     if (mode === 'dance') dancingUntil = time + 12;
     else dancingUntil = 0;
     if (['sleep','yawn'].includes(pet.state)) wake();
@@ -107,9 +108,30 @@
     for(let i=0;i<16;i++) floats.push({text:i%2?'✦':'♥',x:pet.x+(Math.random()-0.5)*180,y:pet.y-40-Math.random()*60,vy:-40-Math.random()*85,life:1.6,size:10+Math.random()*8,color:i%2?'#ffb335':'#ef6682'});
   }
   const typing = { last: -Infinity, side: 0, taps: [-Infinity, -Infinity], keys: [12, 17] };
+  // Count only free idle time. Draw without replacement so each pastime gets a turn.
+  let freeTime = 10 + Math.random()*12, lastPastime, napLength = 0, danceEnd = 0;
+  const pastimes = [];
+  function pastime(dt) {
+    if (!look.hasHands || pet.ball || pet.perch || press || helpers.family.mode || !activity()) return false;
+    freeTime -= dt * activity();
+    if (freeTime > 0) return false;
+    freeTime = 16 + Math.random()*18;
+    if (!pastimes.length) pastimes.push('read','dance','sing','nap');
+    const choices = pastimes.filter(name => name !== lastPastime);
+    lastPastime = choices[Math.floor(Math.random()*choices.length)];
+    pastimes.splice(pastimes.indexOf(lastPastime),1);
+    if (lastPastime === 'nap') {
+      goToSleep(false);
+      napLength = 12 + Math.random()*10;
+    } else if (lastPastime === 'dance') danceEnd = time + 8;
+    else runAction(lastPastime);
+    return true;
+  }
+
   function tap() {
     if (settings.quiet || settings.typeAlong === 'off' || !look || pet.meal || pet.ball) return;
-    if (pet.state==='stretch') setState('idle');
+    danceEnd = 0;
+    if (napLength || ['stretch','read','sing'].includes(pet.state)) setState('idle');
     if (pet.state === 'walk' && onGround() && !pet.lap) setState('idle');
     if (!['idle', 'type'].includes(pet.state)) return;
     if (time - typing.last > 0.065) Sound.play('key');
@@ -169,7 +191,10 @@
   function applySettings(s) {
     if (s.quiet && !settings.quiet) say('Shh… 🤫');
     settings = { ...settings, ...s };
-    if (settings.quiet) dancingUntil = 0;
+    if (settings.quiet) {
+      dancingUntil = danceEnd = 0;
+      if (napLength || ['read','sing'].includes(pet.state)) setState('idle');
+    }
     if (settings.quiet || settings.typeAlong === 'off') {
       typing.last = -Infinity;
       typing.taps.fill(-Infinity);
@@ -302,6 +327,7 @@
         if(pet.perch && canAct())setState('windowPeek');
         else say('Put me on a window first');
         break;
+      case 'read': if (canAct() && look.hasHands) setState('read'); break;
       case 'sing': if (canAct()) { setState('sing'); Sound.play('sing'); } break;
       case 'fly': startFly(); break;
       case 'hand': if (hand) endHand(); else startHand(); break;
@@ -333,6 +359,9 @@
   /* ---------- small helpers ---------- */
   function setState(s) {
     if (pet.state === s) return;
+    if (pet.state === 'sleep') Sound.stopSnore?.();
+    danceEnd = 0;
+    if (s !== 'sleep') napLength = 0;
     if (pet.state === 'morph') previousForm = null;
     if (pet.state === 'land') pet.impact = null;
     if (s === 'walk' || s === 'edgewalk') pet.strideDistance = 0;
@@ -386,6 +415,7 @@
 
   /* ---------- sleeping ---------- */
   function goToSleep(auto) {
+    napLength = 0;
     if (pet.state === 'sleep' || pet.state === 'yawn') { pet.autoSleep = pet.autoSleep && auto; return; }
     if (BUSY.includes(pet.state) && pet.state !== 'peek') return;
     reset();
@@ -684,7 +714,7 @@
         if (settings.explore && !settings.stayPut && !pet.perch && time>nextExplore && !home) {
           nextExplore=time+600;desk.explore?.();break;
         }
-        if (home || dancing()) break;
+        if (dancing() || pastime(dt) || home) break;
         if (!helpers.family.mode && settings.bond>=10 && time>=nextAffection && time-lastTouch<90) {
           nextAffection=time+240; say('♥');helpers.family.start('hug');
         }
@@ -697,7 +727,7 @@
           if (pet.ball) { if (!settings.stayPut && Math.random() < 0.5) wander(); break; }
           const roll = Math.random();
           if (roll < 0.08) { setState('tilt'); break; }
-          if (roll < 0.08 + 0.03 * activity()) { setState('sing'); Sound.play('sing'); break; }
+          if (!look.hasHands && roll < 0.08 + 0.03 * activity()) { setState('sing'); Sound.play('sing'); break; }
           if (settings.stayPut) break;
           const target = Math.random() < (JUMP_CHANCE[settings.windowJumps] || 0) ? findJumpTarget() : null;
           if (target) { jumpTo(target); break; }
@@ -804,6 +834,17 @@
         break;
       }
       case 'pet': if (rubbing <= 0) setState('idle'); break;
+      case 'sleep': {
+        if (napLength && settings.sleepWhenAway && userIdle >= AWAY_SECONDS) {
+          napLength = 0; pet.autoSleep = true;
+        }
+        if (napLength && pet.t >= napLength) { setState('stretch'); break; }
+        // Start a soft snore as the sleeping pose begins to inhale.
+        const breath = t => Math.floor((t*1.6 + Math.PI/2)/(2*Math.PI));
+        if (!settings.quiet && pet.t > 1 && breath(time) !== breath(time-dt)) Sound.play('snore');
+        break;
+      }
+      case 'read': if (pet.t >= 12) setState('idle'); break;
       case 'sing': if (pet.t > 5.5) setState('idle'); break;
       case 'morph':
         if (pet.t >= MORPH_DURATION / 2 && pet.t - dt < MORPH_DURATION / 2) {
@@ -1108,6 +1149,7 @@
         { icon: '🙃', img: art('idle'), label: 'Tilt head', action: () => runAction('tilt') },
         { icon:'🍚',img:art('happy'),label:'Choose food',action:()=>Radial.open(pet.x,pet.y-petH()*0.55, Object.entries(Kitchen.meals).map(([id,[label,icon]])=>({icon,label,action:()=>runAction('eat',id)})),{onClose:refreshHover}) },
         ...Object.entries({fish:'Go fishing',clean:'Clean screen',plane:'Paper plane',climb:'Climb',windowPeek:'Peekaboo'}).map(([key,label],i)=>({icon:['🎣','🧽','✈️','🧗','🙈'][i],label,action:()=>runAction(key)})),
+        ...(look.hasHands ? [{ icon: '📖', label: 'Read a book', action: () => runAction('read') }] : []),
         { icon: '🎤', img: art('happy'), label: 'Sing', action: () => runAction('sing') },
         { icon: '🪽', img: art('drag'), label: 'Fly', action: () => runAction('fly') },
         { icon: '🧭', img: art('walk'), label: 'Walk round', action: () => runAction('edgewalk') },
@@ -1269,11 +1311,12 @@
     if (pet.meal) pet.meal.offset = (pet.meal.x - pet.x) / scale;
     const hands = typing.taps.map(t => Math.max(0, 1 - (time - t) / 0.16));
     const lit = typing.keys.filter((_, i) => hands[i] > 0.12);
+    const dancePose = dancing() && pet.state === 'idle' && !pet.ball && look.hasHands;
     const p = {
-      rig:advanceRig(dt,time,pet.state,head,pet.vy,Math.max(...hands)),
+      rig:advanceRig(dt,time,dancePose ? 'dance' : pet.state,head,pet.vy,Math.max(...hands)),
       pointer:{x:(mouse.x-pet.x)/scale,y:(mouse.y-pet.y)/scale},
       hands, lit, keys: typing.keys, meal: pet.meal,
-      state: pet.state === 'peek' ? 'idle' : pet.state === 'edgewalk' ? 'walk' : pet.state,
+      state: dancePose ? 'dance' : pet.state === 'peek' ? 'idle' : pet.state === 'edgewalk' ? 'walk' : pet.state,
       t: pet.state === 'edgewalk' ? time : pet.t,
       strideDistance: pet.strideDistance,
       vx: pet.vx, vy: pet.vy, fromDrag: pet.fromDrag, impact: pet.impact,
@@ -1341,7 +1384,7 @@
       form.draw(ctx, { ...p, morphing: true, state: before ? 'curl' : 'uncurl', t: (before ? progress : progress - 0.5) * 1.2 });
     } else if (pet.ball || (pet.state === 'curl' && pet.t > 0.45 && !hasViews())) look.drawBall(ctx, p);
     else look.draw(ctx, p);
-    if (look.hasHands && !pet.ball && ['idle','type','eat','sing'].includes(pet.state)) {
+    if (look.hasHands && !pet.ball && ['idle','type','eat','sing','read'].includes(pet.state)) {
       const style = settings.outfit === 'auto' ? (night ? 'night' : settings.weather || 'plain') : settings.outfit;
       drawOutfit(ctx,style,info.pet.def.views.idle*info.pet.def.artScale,time);
     }
@@ -1443,6 +1486,11 @@
     if (Radial.isOpen()) {
       to = { x: 0, y: -0.8, roll: 0, head: 1 }; // up at the menu
       glance.next = 0;
+    } else if (pet.state === 'idle' && dancing()) {
+      to = { x: Math.sin(time*7)*0.35, y: -0.25, head: 1, roll: -0.13*Math.sin(time*7) };
+    } else if (pet.state === 'read') {
+      const line = (pet.t % 4) / 1.1;
+      to = { x: line < 3 ? (line % 1 - 0.5)*0.84 : 0.32, y: 0.58 + 0.09*Math.floor(line), head: 1, roll: 0.045*Math.sin(pet.t*1.57) };
     } else if (pet.state==='type' && performance.now()-mouse.movedAt<500 && time-typing.last>0.32) {
       to={x:gx/(d+90)*pet.facing,y:gy/(d+90),roll:0.05,head:1};
     } else if (pet.state === 'type' || pet.state === 'eat') {
@@ -1526,7 +1574,7 @@
     helpers: () => helpers.list().map((h) => ({ id: h.id, state: h.state, x: Math.round(h.x), y: Math.round(h.y), level: h.level, on: h.on, carry: !!h.carry })),
     helperApi: helpers,
     menu: () => petMenuItems().map((i) => (i.sub ? `${i.label} ▸ [${i.sub.map((s) => s.label).join(', ')}]` : i.label)),
-    state: () => ({ state: pet.state, x: Math.round(pet.x), y: Math.round(pet.y), ball: pet.ball, meal: pet.meal && pet.meal.phase, hand: !!hand, cushion: +cushionK.toFixed(2), clouds: clouds.length }),
+    state: () => ({ state: pet.state, dancing: dancing(), x: Math.round(pet.x), y: Math.round(pet.y), ball: pet.ball, meal: pet.meal && pet.meal.phase, hand: !!hand, cushion: +cushionK.toFixed(2), clouds: clouds.length }),
   };
 
   requestAnimationFrame(frame);
