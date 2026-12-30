@@ -1,7 +1,7 @@
 // The pet's brain: poses, physics, mouse handling and everything it does by
-// itself. How the pet looks is in looks.js, helpers are in helpers.js,
-// cushions/plates/etc. are props.js.
-/* global window, document, performance, requestAnimationFrame, createLook, createHelpers, Props, Sound */
+// itself. How the pet looks is in looks.js, helpers are in helpers.js, the
+// fan-shaped menu is radial.js, cushions/plates/etc. are props.js.
+/* global window, document, performance, requestAnimationFrame, createLook, createHelpers, Radial, Props, Sound */
 (function () {
   const desk = window.desk || { // lets the page open in a plain browser for testing
     getInfo: async () => ({
@@ -33,6 +33,7 @@
   let settings = { windowJumps: 'sometimes', reminders: {}, helpers: 3, activity: 50, sound: {} };
   let perches = [];   // visible top edges of other windows: { id, x, y, segs: [[x1, x2]] }
   let userIdle = 0;   // seconds since the user last used mouse/keyboard
+  let busyFor = 0;    // seconds the user has been continuously active
 
   const pet = {
     x: 0, y: 0, vx: 0, vy: 0, facing: 1, state: 'idle', t: 0,
@@ -46,19 +47,22 @@
     fly: null,         // { x0, y0 }
     meal: null,        // { x, y, full, phase, t }
     swing: 0, swingV: 0, // pendulum when held by the scruff
+    squash: 0, headTilt: 0,
     fromDrag: false, turned: false,
   };
   const mouse = { x: -1, y: -1, vx: 0, lastVx: 0, over: false, capture: false };
-  let press = null;   // { x, y, offX, offY, dragging, samples, target }
+  let press = null;   // { x, y, offX, offY, dragging, samples, target, hand }
   let pendingClick = null;
   let nextIdleThink = 3;
-  let rub = 0;
+  let rub = 0; let rubbing = 0;
   const blink = { next: 2 + Math.random() * 3, until: 0 };
   let bubbleTimer = 0;
   let time = 0;
   let puffs = [];
   let floats = [];
   let cushionK = 0;
+  let hand = null;    // petting hand mode: { since }
+  const typing = { forced: false, keys: [], next: 0 };
   let lookBack = 0;
   let scaleSaveTimer = 0;
 
@@ -71,7 +75,7 @@
     halfW: () => halfW(),
     perches: () => perches,
     sound: (n) => Sound.play(n),
-    petBumped() { if (['idle', 'walk'].includes(pet.state) && !pet.ball) { setState('surprise'); say('Oof!', 1); } },
+    petBumped() { if (['idle', 'walk', 'type'].includes(pet.state) && !pet.ball) { setState('surprise'); say('Oof!', 1); } },
     floatText: (t, x, y) => floats.push({ text: t, x, y, vy: -40, life: 1, size: 16 }),
     drawPlate: (c, x, y, s, full) => Props.plate(c, x, y, s * scale, full),
     drawSlingshot: (x0, y0, x1, y1) => {
@@ -133,7 +137,9 @@
   desk.onUserIdle((secs) => {
     const wasAway = userIdle >= AWAY_SECONDS;
     userIdle = secs;
+    busyFor = secs <= 1.5 ? busyFor + 1 : 0;
     if (wasAway && secs < 5 && pet.state === 'sleep' && pet.autoSleep) { wake(); say('Welcome back!'); }
+    if (hand && secs > 60) endHand();
   });
   desk.onCommand((name, arg) => runAction(name, arg));
 
@@ -167,11 +173,13 @@
       case 'eat': startMeal(); break;
       case 'sing': if (canAct()) { setState('sing'); Sound.play('sing'); } break;
       case 'fly': startFly(); break;
+      case 'hand': if (hand) endHand(); else startHand(); break;
       case 'helperOut': helpers.setTarget(Math.min(helpers.MAX, helpers.count() + 1)); break;
       case 'helpersBack':
         helpers.recallAll(); helpers.setTarget(0);
         setTimeout(() => helpers.setTarget(settings.helpers ?? 3), 30000); // they come back out later
         break;
+      case 'type': typing.forced = !typing.forced; break;
       default: break;
     }
   }
@@ -462,12 +470,29 @@
     }
   }, 20e3);
 
+  /* ---------- petting hand ---------- */
+  function startHand() {
+    if (pet.state === 'peek') leavePeek();
+    hand = { since: performance.now() };
+    say('🖐️ Rub my head~', 2);
+  }
+  function endHand() {
+    hand = null; pet.headTilt = 0; pet.squash = 0;
+    if (pet.state === 'pet' || pet.state === 'squash') setState('idle');
+    document.body.classList.remove('hand');
+  }
+
   /* ---------- behaviour ---------- */
   function think(dt) {
     const oneShot = look.duration(pet.state);
     switch (pet.state) {
-      case 'idle': {
+      case 'idle':
+      case 'type': {
         if (settings.sleepWhenAway && userIdle >= AWAY_SECONDS) { goToSleep(true); break; }
+        const wantType = typing.forced || settings.typeAlong === 'always'
+          || (settings.typeAlong === 'active' && busyFor >= 4 && userIdle <= 2);
+        if (!pet.ball && onGround() && wantType !== (pet.state === 'type')) { setState(wantType ? 'type' : 'idle'); break; }
+        if (pet.state === 'type' || hand) break;
         // look back at the mouse when it goes behind
         const dx = mouse.x - pet.x;
         if (!pet.ball && Math.abs(dx) > 80 && Math.abs(dx) < 500 && Math.sign(dx) !== pet.facing && Math.abs(mouse.y - pet.y) < 400) {
@@ -554,6 +579,7 @@
         pet.peek.amount += (want - pet.peek.amount) * Math.min(1, dt * 6);
         break;
       }
+      case 'pet': if (rubbing <= 0) setState('idle'); break;
       case 'sing': if (pet.t > 5.5) setState('idle'); break;
       case 'turn':
         if (pet.t >= 0.35 && !pet.turned) { pet.turned = true; pet.facing = -pet.facing; }
@@ -605,11 +631,16 @@
     mouse.capture = on;
     desk.setCapture(on);
   }
+  function nearPet(x, y, pad = 0) {
+    return Math.abs(x - pet.x) < halfW() + pad && y < pet.y + pad && y > pet.y - petH() - pad;
+  }
   function refreshHover() {
     if (press) return;
     mouse.over = alphaAt(mouse.x, mouse.y);
-    document.body.classList.toggle('over', mouse.over);
-    setCapture(!!(mouse.over || helpers.isAiming()));
+    const handNear = !!hand && nearPet(mouse.x, mouse.y, 30);
+    document.body.classList.toggle('over', mouse.over && !hand);
+    document.body.classList.toggle('hand', handNear);
+    setCapture(!!(mouse.over || Radial.isOpen() || helpers.isAiming() || handNear));
   }
 
   document.addEventListener('mousemove', (e) => {
@@ -619,6 +650,14 @@
       press.samples.push({ x: mouse.x, y: mouse.y, t: performance.now() });
       if (press.samples.length > 6) press.samples.shift();
       const mx = mouse.x - press.x; const my = mouse.y - press.y;
+      if (press.hand && !press.dragging) {
+        // petting hand: push down to squash, sideways to tilt the head, up to lift
+        if (my < -40) { startDrag(); return; }
+        pet.squash = Math.max(0, Math.min(1, my / 60));
+        pet.headTilt = Math.max(-0.45, Math.min(0.45, (mx / 120) * 0.45)) * pet.facing;
+        if (canAct() || pet.state === 'squash' || pet.state === 'pet') setState(pet.squash > 0.05 ? 'squash' : 'idle');
+        return;
+      }
       if (!press.dragging && Math.hypot(mx, my) > 5) startDrag();
       if (press.dragging) {
         if (press.target) helpers.dragTo(press.target, mouse.x, mouse.y);
@@ -627,10 +666,16 @@
       return;
     }
     refreshHover();
-    // rubbing over the pet makes it happy
-    if (mouse.over && !['sleep', 'peek', 'drag', 'yawn'].includes(pet.state) && !pet.ball && !BUSY.includes(pet.state)) {
+    // rubbing over the pet: with the hand it gets hearts; without, it gets happy
+    const overPet = mouse.over || (hand && nearPet(mouse.x, mouse.y, 10));
+    if (overPet && !['sleep', 'peek', 'drag', 'yawn'].includes(pet.state) && !pet.ball && !BUSY.includes(pet.state)) {
+      const onHead = mouse.y < pet.y - petH() * 0.55;
       rub += Math.hypot(dx, dy);
-      if (rub > RUB_DISTANCE && pet.state !== 'happy') {
+      if (hand && onHead && rub > 120) {
+        rub = 0; rubbing = 0.8;
+        if (pet.state !== 'pet' && (canAct() || pet.state === 'pet')) setState('pet');
+        if (Math.random() < 0.5) floats.push({ text: '♥', x: pet.x + (Math.random() - 0.5) * halfW(), y: pet.y - petH(), vy: -50, life: 1, size: 14, color: '#E86A8A' });
+      } else if (!hand && rub > RUB_DISTANCE && pet.state !== 'happy') {
         rub = 0; setState('happy'); say('♥'); Sound.play('happy');
       }
     }
@@ -643,7 +688,7 @@
     if (press.target) { helpers.grab(press.target); return; }
     if (pet.state === 'sleep') say('Hey!');
     reset();
-    pet.meal = null; pet.autoSleep = false;
+    pet.meal = null; pet.autoSleep = false; pet.squash = 0; pet.headTilt = 0;
     // picked up by the scruff: hang just below the mouse
     press.offX = 0; press.offY = pet.ball ? petH() * 0.5 : petH() * 0.95;
     pet.x = mouse.x; pet.y = mouse.y + press.offY;
@@ -653,20 +698,22 @@
   }
 
   canvas.addEventListener('mousedown', (e) => {
+    if (Radial.isOpen()) return;
     const aiming = helpers.isAiming();
     if (aiming) {
       if (e.button === 0) helpers.fire(aiming); else { aiming.state = 'idle'; aiming.t = 0; }
       refreshHover();
       return;
     }
+    if (e.button === 1) { runAction('hand'); return; } // middle click: petting hand
     if (e.button !== 0) return;
     const h = helpers.at(e.clientX, e.clientY);
-    const onPet = !h && mouse.over;
+    const onPet = !h && (mouse.over || (hand && nearPet(e.clientX, e.clientY, 10)));
     if (!h && !onPet) return;
     press = {
       x: e.clientX, y: e.clientY, offX: pet.x - e.clientX, offY: pet.y - e.clientY,
       dragging: false, samples: [{ x: e.clientX, y: e.clientY, t: performance.now() }],
-      target: h,
+      target: h, hand: !h && !!hand,
     };
     setCapture(true);
   });
@@ -685,6 +732,7 @@
   }
   function onDoubleClick(target) {
     if (target) { if (!helpers.burst(target)) helpers.click(target); return; }
+    if (hand) { endHand(); return; }
     if (pet.state === 'peek') { leavePeek(); return; }
     if (pet.ball) { uncurl(); return; }
     const next = nextForm();
@@ -699,6 +747,17 @@
   function release() {
     const p = press; press = null;
     document.body.classList.remove('dragging');
+    if (p.hand && !p.dragging) {
+      // let go after squashing: bounce back (and a helper pops out)
+      if (pet.squash > 0.6) {
+        setState('land'); Sound.play('land');
+        if ((settings.helpers ?? 3) > 0 && helpers.count() < helpers.MAX) helpers.setTarget(Math.max(helpers.target, helpers.count() + 1));
+      } else if (Math.abs(pet.headTilt) > 0.15) { setState('happy'); Sound.play('click'); }
+      else if (pet.squash < 0.05) handleClick(p.target);
+      else setState('idle');
+      pet.squash = 0; pet.headTilt = 0;
+      return;
+    }
     if (!p.dragging) { handleClick(p.target); return; }
     // throw velocity from the last few mouse samples
     // (a mouse that stopped before letting go means a gentle drop, not a throw)
@@ -734,11 +793,62 @@
     refreshHover();
   });
 
-  /* ---------- right-click: menu ---------- */
+  /* ---------- right-click: fan menus ---------- */
+  function petMenuItems() {
+    const asleep = pet.state === 'sleep';
+    const next = nextForm();
+    const items = [];
+    items.push(asleep ? { icon: '☀️', label: 'Wake up', action: () => runAction('wake') }
+      : { icon: '😴', label: 'Sleep', action: () => runAction('sleep') });
+    if (next) items.push({ icon: '🔁', label: `Be ${next}`, action: () => runAction('morph', next) });
+    items.push(pet.ball ? { icon: '🐾', label: 'Unfold', action: () => runAction('unball') }
+      : { icon: '⚪', label: 'Ball form', action: () => runAction('ball') });
+    items.push({
+      icon: '✨',
+      label: 'Actions',
+      sub: [
+        { icon: '😊', label: 'Be happy', action: () => runAction('hello') },
+        { icon: '🙃', label: 'Tilt head', action: () => runAction('tilt') },
+        { icon: '🍚', label: 'Eat', action: () => runAction('eat') },
+        { icon: '🎤', label: 'Sing', action: () => runAction('sing') },
+        { icon: '🪽', label: 'Fly', action: () => runAction('fly') },
+        { icon: '🧭', label: 'Walk round screen', action: () => runAction('edgewalk') },
+        pet.perch ? { icon: '⬇️', label: 'Jump down', action: () => runAction('jumpDown') }
+          : { icon: '⬆️', label: 'Onto a window', disabled: !findJumpTarget(), action: () => runAction('jumpUp') },
+        { icon: '🙈', label: 'Hide at edge', action: () => runAction('peek') },
+        { icon: '⌨️', label: typing.forced ? 'Keyboard away' : 'Type along', action: () => runAction('type') },
+      ],
+    });
+    items.push({ icon: '🖐️', label: hand ? 'Hand away' : 'Pet her', action: () => runAction('hand') });
+    items.push({
+      icon: '🫧',
+      label: 'Helpers',
+      sub: [
+        { icon: '➕', label: 'Send one out', disabled: helpers.count() >= helpers.MAX, action: () => runAction('helperOut') },
+        { icon: '↩️', label: 'Call all back', disabled: helpers.count() === 0, action: () => runAction('helpersBack') },
+      ],
+    });
+    items.push({ icon: '⋯', label: 'More', action: () => desk.openMenu({ state: pet.state, onWindow: !!pet.perch, canJumpUp: !!findJumpTarget() }) });
+    return items;
+  }
+  function helperMenuItems(h) {
+    const items = [
+      { icon: '↩️', label: 'Call back', action: () => { helpers.recall(h); helpers.setTarget(Math.max(0, helpers.target - 1)); } },
+      { icon: '🎯', label: 'Slingshot', action: () => { helpers.aim(h); setCapture(true); say('Aim and click!', 1.5); } },
+      { icon: '🤧', label: 'Sneeze', action: () => helpers.sneeze(h) },
+    ];
+    if (h.level > 1) items.push({ icon: '💥', label: 'Burst', action: () => helpers.burst(h) });
+    items.push({ icon: '⏪', label: 'All back', action: () => runAction('helpersBack') });
+    return items;
+  }
   canvas.addEventListener('contextmenu', (e) => {
     e.preventDefault();
-    if (!mouse.over) return;
-    desk.openMenu({ state: pet.state, onWindow: !!pet.perch, canJumpUp: !!findJumpTarget() });
+    if (Radial.isOpen()) return;
+    const h = helpers.at(e.clientX, e.clientY);
+    if (h) { Radial.open(h.x, h.y - 20, helperMenuItems(h), { title: 'Helper', onClose: refreshHover }); setCapture(true); return; }
+    if (!mouse.over && !(hand && nearPet(e.clientX, e.clientY))) return;
+    Radial.open(pet.x, pet.y - petH() * 0.55, petMenuItems(), { title: info.pet.def.name || info.pet.name, onClose: refreshHover });
+    setCapture(true);
   });
 
   // Ctrl + scroll (or a trackpad pinch) on the pet changes its size
@@ -764,6 +874,7 @@
 
   function step(dt) {
     pet.t += dt;
+    rubbing -= dt;
     think(dt);
     followWindow();
     updateMeal(dt);
@@ -800,7 +911,7 @@
     const p = {
       state: pet.state === 'peek' ? 'idle' : pet.state === 'edgewalk' ? 'walk' : pet.state,
       t: pet.state === 'edgewalk' ? time : pet.t,
-      time, facing: pet.facing, gaze, blink: time < blink.until,
+      time, facing: pet.facing, gaze, blink: time < blink.until, squash: pet.squash, headTilt: pet.headTilt,
     };
     ctx.save();
     if (pet.state === 'peek') {
@@ -835,12 +946,23 @@
       Props.mic(ctx, pet.x + pet.facing * halfW() * 0.45, pet.y - petH() * 0.42, scale, pet.facing * -0.3);
       if (Math.floor(time * 3) !== Math.floor((time - dt) * 3)) floats.push({ text: Math.random() < 0.5 ? '♪' : '♫', x: pet.x + pet.facing * halfW(), y: pet.y - petH() * 0.8, vy: -45, life: 1.4, size: 16 });
     }
+    if (pet.state === 'type') {
+      if (time > typing.next) {
+        typing.keys = [Math.floor(Math.random() * 30), Math.floor(Math.random() * 30)];
+        typing.next = time + 0.12 + Math.random() * 0.15;
+        if (Math.random() < 0.3) Sound.play('key');
+      }
+      Props.keyboard(ctx, pet.x + pet.facing * halfW() * 0.2, pet.y + 2, scale, typing.keys);
+    }
     if (pet.state === 'sleep') drawZzz(pet.ball ? pet.x + halfW() : pet.x + halfW() * 0.6, pet.y - petH() * 0.85);
 
     helpers.draw(ctx, dpr, time);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     drawPuffs(dt);
     drawFloats(dt);
+    if (hand && press && press.hand) Props.hand(ctx, mouse.x, mouse.y, true);
+    else if (hand && nearPet(mouse.x, mouse.y, 30)) Props.hand(ctx, mouse.x, mouse.y, false);
+
     // the speech bubble follows the pet's head
     bubble.style.left = `${headX}px`;
     bubble.style.top = `${headY - 14 - 30 * scale}px`;
@@ -881,7 +1003,8 @@
     press: () => press && { ...press, samples: press.samples.length },
     helpers: () => helpers.list().map((h) => ({ id: h.id, state: h.state, x: Math.round(h.x), y: Math.round(h.y), level: h.level, on: h.on, carry: !!h.carry })),
     helperApi: helpers,
-    state: () => ({ state: pet.state, x: Math.round(pet.x), y: Math.round(pet.y), ball: pet.ball, meal: pet.meal && pet.meal.phase, cushion: +cushionK.toFixed(2) }),
+    menu: () => petMenuItems().map((i) => (i.sub ? `${i.label} ▸ [${i.sub.map((s) => s.label).join(', ')}]` : i.label)),
+    state: () => ({ state: pet.state, x: Math.round(pet.x), y: Math.round(pet.y), ball: pet.ball, meal: pet.meal && pet.meal.phase, hand: !!hand, cushion: +cushionK.toFixed(2) }),
   };
 
   requestAnimationFrame(frame);

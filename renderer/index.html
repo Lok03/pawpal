@@ -21,6 +21,26 @@
       content: ""; position: absolute; left: 50%; bottom: -8px; margin-left: -6px;
       border: 6px solid transparent; border-top-color: #3B2A1E; border-bottom: 0;
     }
+    body.hand, body.hand canvas { cursor: none; }
+    .radial { position: fixed; inset: 0; z-index: 10; }
+    .radial-btn {
+      position: fixed; transform: translate(-50%, -50%) scale(.3); opacity: 0;
+      width: 62px; height: 62px; border-radius: 50%; border: 2px solid #3B2A1E;
+      background: #FFFDF7; color: #3B2A1E; cursor: pointer; padding: 0;
+      display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px;
+      box-shadow: 0 3px 10px rgba(0,0,0,.18);
+      transition: left .22s cubic-bezier(.3,1.5,.6,1), top .22s cubic-bezier(.3,1.5,.6,1), transform .22s, opacity .15s, background .1s;
+      font: 600 10px/1.1 -apple-system, "PingFang SC", "Microsoft YaHei UI", sans-serif;
+    }
+    .radial-btn.in { transform: translate(-50%, -50%) scale(1); opacity: 1; }
+    .radial-btn:hover { background: #FFE9C7; transform: translate(-50%, -50%) scale(1.1); }
+    .radial-btn:disabled { opacity: .4; cursor: default; }
+    .radial-btn .ic { font-size: 20px; line-height: 1; }
+    .radial-btn .lb { max-width: 58px; text-align: center; }
+    .radial-title {
+      position: fixed; transform: translate(-50%, -50%); padding: 3px 10px; border-radius: 10px;
+      background: #3B2A1E; color: #FFFDF7; font: 700 11px -apple-system, sans-serif; pointer-events: none;
+    }
   </style>
 </head>
 <body>
@@ -30,6 +50,7 @@
   <script src="props.js"></script>
   <script src="looks.js"></script>
   <script src="helpers.js"></script>
+  <script src="radial.js"></script>
   <script src="engine.js"></script>
 </body>
 </html>

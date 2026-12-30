@@ -22,6 +22,7 @@ const DEFAULT_SETTINGS = {
   helpers: 3,               // little helpers out at once (0-12)
   activity: 50,             // 0 = calm, 100 = always up to something
   sound: { on: false, volume: 0.5 },
+  typeAlong: 'off',         // off | active (while you type) | always
   showInFullscreen: false,  // stay visible over full-screen apps and videos
 };
 
@@ -331,6 +332,7 @@ function buildPetMenu(ctx) {
       { label: 'Sing', click: () => command('sing') },
       { label: 'Fly', click: () => command('fly') },
       { label: 'Curl into a ball', click: () => command('ball') },
+      { label: 'Pet her (middle-click)', click: () => command('hand') },
     ],
   });
   items.push({ type: 'separator' }, ...settingsMenu(), { type: 'separator' }, petMenu());

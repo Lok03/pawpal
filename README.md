@@ -32,7 +32,8 @@ pet to sleep, start at login, or quit. **Cmd/Ctrl + Alt + P** hides or shows the
 | Put it down gently on top of a window | Sits on that window and moves with it |
 | Put it down at the left or right screen edge | Hides with just the head peeking out; click to bring it back |
 | Hold Ctrl and scroll on it (or pinch on a trackpad) | Bigger or smaller |
-| Right-click | Menu |
+| **Right-click** | Fan menu: sleep, change form, actions, helpers, petting hand and more |
+| **Middle-click** | Petting hand 🖐️: rub her head for hearts, press down to squash her (a helper pops out), push sideways to tilt her head, pull up to lift. Middle-click again to stop |
 
 **Ball form**: she curls up into a ball. Click to bounce, double-click to unfold.
 
@@ -40,6 +41,7 @@ pet to sleep, start at login, or quit. **Cmd/Ctrl + Alt + P** hides or shows the
 - Click one to make it hop. Drag and throw it, and it knocks the others over like bowling pins.
 - Drop one onto another to merge them into a bigger one. Double-click a big one to burst it.
 - Drop one on her head or on another helper to stack them.
+- Right-click one for: call back, slingshot (aim with the mouse, click to fire), sneeze (blows the others away), burst, or call all back.
 - They nap around her when she sleeps, and one brings her plate at mealtimes.
 
 **By itself** she:
@@ -47,6 +49,7 @@ pet to sleep, start at login, or quit. **Cmd/Ctrl + Alt + P** hides or shows the
 - jumps up onto windows and sits on their top edge (falling off if the window closes or gets covered);
 - looks back when the mouse goes behind her;
 - yawns and naps on a cushion when you've been away for 3 minutes, and wakes when you come back;
+- types along on a little keyboard while you're busy (off by default).
 
 She hides by herself when a full-screen app or video is in front.
 
@@ -92,6 +95,7 @@ After editing, choose **Reload pet files** in the tray menu.
 - `renderer/engine.js` - behaviour: states, physics, mouse
 - `renderer/looks.js` - how the pet is drawn
 - `renderer/helpers.js` - the little helpers
+- `renderer/radial.js` - the right-click menu
 - `renderer/props.js`, `renderer/sound.js` - cushion, plate, mic, wings and so on; sound effects
 - `helper/windows.swift` → `bin/windows-helper` - tells the pet where other windows are (Mac only). It reads only window positions, never titles or content
 - `tools/make-demo-sprites.js` - regenerates the demo art and tray icons
