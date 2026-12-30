@@ -46,7 +46,8 @@
         break;
       }
       case 'drag': { m.sy = 1.12; m.sx = 0.9; break; } // the swing is done by the engine
-      case 'fall': { m.sy = 1.1; m.sx = 0.92; break; }
+      case 'fall':
+      case 'jump': { m.sy = 1.1; m.sx = 0.92; break; }
       case 'land': {
         const w = Math.exp(-7 * t) * Math.cos(20 * t);
         m.sy = 1 - 0.3 * w; m.sx = 1 + 0.25 * w;
@@ -95,7 +96,7 @@
         case 'sleep': return 'sleep';
         case 'happy': return 'happy';
         case 'drag': return 'squint';
-        case 'fall': return 'wide';
+        case 'fall': case 'jump': return 'wide';
         default: return p.blink ? 'blink' : 'open';
       }
     }
@@ -179,7 +180,7 @@
   // If a pose has no art of its own, borrow from a similar one.
   const FALLBACK = {
     walk: ['idle'], sleep: ['idle'], drag: ['fall', 'idle'], fall: ['drag', 'idle'],
-    land: ['idle'], happy: ['idle'],
+    land: ['idle'], happy: ['idle'], jump: ['fall', 'drag', 'idle'],
   };
   function pick(states, s) {
     if (states[s]) return states[s];

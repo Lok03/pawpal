@@ -2,8 +2,10 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('desk', {
   getInfo: () => ipcRenderer.invoke('pet:get-info'),
+  getWindows: () => ipcRenderer.invoke('pet:get-windows'),
   onInfo: (cb) => ipcRenderer.on('pet:info', (_e, info) => cb(info)),
   onSettings: (cb) => ipcRenderer.on('pet:settings', (_e, s) => cb(s)),
+  onWindows: (cb) => ipcRenderer.on('pet:windows', (_e, w) => cb(w)),
   onUserIdle: (cb) => ipcRenderer.on('pet:user-idle', (_e, secs) => cb(secs)),
   onCommand: (cb) => ipcRenderer.on('pet:command', (_e, name, arg) => cb(name, arg)),
   setCapture: (on) => ipcRenderer.send('pet:capture', on),

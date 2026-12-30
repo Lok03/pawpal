@@ -7,6 +7,7 @@ const {
 } = require('electron');
 const path = require('path');
 const fs = require('fs');
+const { spawn } = require('child_process');
 const { pathToFileURL } = require('url');
 
 const PETS_DIR = path.join(__dirname, 'pets');
@@ -14,8 +15,10 @@ const STATE_FILE = path.join(app.getPath('userData'), 'state.json');
 const HIDE_SHORTCUT = 'CommandOrControl+Alt+P';
 
 const DEFAULT_SETTINGS = {
-  stayPut: false,           // no wandering
+  stayPut: false,           // no wandering, no jumping onto windows by itself
+  windowJumps: 'sometimes', // off | rarely | sometimes | often
   sleepWhenAway: true,      // nap when you leave the computer
+  showInFullscreen: false,  // stay visible over full-screen apps and videos
 };
 
 let state = { pet: 'mochi', x: null, scale: 1, settings: {} };
@@ -30,7 +33,9 @@ function saveState() {
 
 let win = null;
 let tray = null;
+let lastWindows = [];
 let userHidden = false;       // hidden from the menu / shortcut
+let fullscreenHidden = false; // hidden because a full-screen app is in front
 
 /* ---------- pets ---------- */
 function listPets() {
@@ -80,6 +85,66 @@ function sendInfo() { send('pet:info', petInfo()); }
 function sendSettings() { send('pet:settings', { settings: state.settings, scale: state.scale }); }
 function command(name, arg) { send('pet:command', name, arg); }
 
+/* ---------- other apps' windows (so the pet can sit on them) ---------- */
+function subtract(segs, [a, b]) {
+  const out = [];
+  for (const [s, e] of segs) {
+    if (b <= s || a >= e) { out.push([s, e]); continue; }
+    if (a > s) out.push([s, a]);
+    if (b < e) out.push([b, e]);
+  }
+  return out;
+}
+
+// From front-to-back window rectangles (screen coords), work out which parts of
+// each window's top edge can be seen, i.e. where the pet could sit.
+function perches(wins) {
+  const d = screen.getPrimaryDisplay();
+  const b = d.bounds; const wa = d.workArea;
+  const res = [];
+  wins.forEach((w, i) => {
+    const { y } = w;
+    if (y <= wa.y + 4) return;                 // maximised or touching the menu bar
+    if (y > wa.y + wa.height - 80) return;     // too close to the floor to matter
+    if (y < b.y || y > b.y + b.height) return; // on another display
+    let segs = [[Math.max(w.x, b.x), Math.min(w.x + w.w, b.x + b.width)]];
+    for (let j = 0; j < i; j++) {
+      const o = wins[j];
+      if (y >= o.y - 2 && y <= o.y + o.h) segs = subtract(segs, [o.x, o.x + o.w]);
+    }
+    segs = segs.filter(([s, e]) => e - s >= 70);
+    if (segs.length) res.push({ id: w.id, x: w.x - b.x, y: y - b.y, segs: segs.map(([s, e]) => [s - b.x, e - b.x]) });
+  });
+  return res;
+}
+
+// a window exactly covering the screen (a full-screen app, video or game) hides the pet
+function checkFullscreen() {
+  const b = screen.getPrimaryDisplay().bounds;
+  const full = !state.settings.showInFullscreen
+    && lastWindows.some((w) => w.x === b.x && w.y === b.y && w.w === b.width && w.h === b.height);
+  if (full === fullscreenHidden || !win) return;
+  fullscreenHidden = full;
+  if (full) win.hide(); else if (!userHidden) win.showInactive();
+}
+
+function startWindowHelper() {
+  const bin = path.join(__dirname, 'bin', 'windows-helper');
+  if (process.platform !== 'darwin' || !fs.existsSync(bin)) return;
+  const child = spawn(bin, [String(process.pid)], { stdio: ['ignore', 'pipe', 'ignore'] });
+  let buf = '';
+  child.stdout.on('data', (chunk) => {
+    buf += chunk;
+    let nl;
+    while ((nl = buf.indexOf('\n')) >= 0) {
+      const line = buf.slice(0, nl); buf = buf.slice(nl + 1);
+      try { lastWindows = JSON.parse(line); send('pet:windows', perches(lastWindows)); checkFullscreen(); } catch {}
+    }
+  });
+  child.on('error', (e) => console.error('window helper:', e.message));
+  app.on('will-quit', () => child.kill());
+}
+
 /* ---------- the overlay window ---------- */
 function createWindow() {
   const { bounds } = screenInfo();
@@ -114,6 +179,7 @@ function createWindow() {
     if (!win) return;
     win.setBounds(screenInfo().bounds);
     sendInfo();
+    send('pet:windows', perches(lastWindows));
   };
   screen.on('display-metrics-changed', refit);
   screen.on('display-added', refit);
@@ -167,6 +233,7 @@ function switchPet(name) {
 }
 function setSetting(key, value) {
   state.settings[key] = value; saveState(); sendSettings(); buildTray();
+  if (key === 'showInFullscreen') { fullscreenHidden = !value; checkFullscreen(); if (value && !userHidden && win) win.showInactive(); }
 }
 function setScale(s) {
   state.scale = Math.round(Math.max(0.4, Math.min(2.5, s)) * 100) / 100;
@@ -184,8 +251,15 @@ function settingsMenu() {
       })).concat([{ type: 'separator' }, { label: 'Tip: hold Ctrl and scroll on the pet', enabled: false }]),
     },
     {
-      label: 'Stay put (no wandering)', type: 'checkbox', checked: s.stayPut,
+      label: 'Stay put (no wandering or jumping)', type: 'checkbox', checked: s.stayPut,
       click: (i) => setSetting('stayPut', i.checked),
+    },
+    {
+      label: 'Jump onto windows by itself',
+      submenu: ['off', 'rarely', 'sometimes', 'often'].map((v) => ({
+        label: v[0].toUpperCase() + v.slice(1), type: 'radio', checked: s.windowJumps === v,
+        click: () => setSetting('windowJumps', v),
+      })),
     },
     {
       label: 'Nap when I leave the computer', type: 'checkbox', checked: s.sleepWhenAway,
@@ -207,12 +281,16 @@ function petMenu() {
 function buildPetMenu(ctx) {
   const items = [];
   if (ctx.state === 'sleep') items.push({ label: 'Wake up', click: () => command('wake') });
+  if (ctx.state === 'peek') items.push({ label: 'Come out', click: () => command('unpeek') });
   if (ctx.state !== 'sleep') items.push({ label: 'Sleep', click: () => command('sleep') });
   items.push({
     label: 'Actions',
     submenu: [
       { label: 'Be happy', click: () => command('hello') },
       { label: 'Walk a lap', click: () => command('lap') },
+      { label: 'Jump onto a window', enabled: !!ctx.canJumpUp, click: () => command('jumpUp') },
+      { label: 'Jump down', visible: !!ctx.onWindow, click: () => command('jumpDown') },
+      { label: 'Hide at the screen edge', click: () => command('peek') },
     ],
   });
   items.push({ type: 'separator' }, ...settingsMenu(), { type: 'separator' }, petMenu());
@@ -260,6 +338,7 @@ function buildTray() {
 
 /* ---------- messages from the page ---------- */
 ipcMain.handle('pet:get-info', () => petInfo());
+ipcMain.handle('pet:get-windows', () => perches(lastWindows));
 ipcMain.on('pet:capture', (_e, capture) => {
   if (win) win.setIgnoreMouseEvents(!capture, { forward: true });
 });
@@ -279,6 +358,7 @@ if (!app.requestSingleInstanceLock()) {
     if (process.platform === 'darwin' && app.dock) app.dock.hide();
     createWindow();
     buildTray();
+    startWindowHelper();
     globalShortcut.register(HIDE_SHORTCUT, toggleVisible);
     // seconds since you last touched the mouse or keyboard
     setInterval(() => send('pet:user-idle', powerMonitor.getSystemIdleTime()), 1000);

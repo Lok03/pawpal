@@ -8,6 +8,7 @@ Clicks anywhere else go straight through to your other apps.
 
 ```bash
 npm install
+npm run build-helper   # Mac only: lets the pet sit on other windows
 npm start
 ```
 
@@ -22,8 +23,12 @@ pet to sleep, start at login, or quit. **Cmd/Ctrl + Alt + P** hides or shows the
 | Rub the mouse back and forth over it | Gets happy ♥ |
 | Drag | Picks it up by the scruff; it swings as you move |
 | Throw (drag fast and let go) | Flies, bounces off screen edges, lands with a squash |
+| Put it down gently on top of a window | Sits on that window and moves with it |
+| Put it down at the left or right screen edge | Hides with just the head peeking out; click to bring it back |
 | Hold Ctrl and scroll on it (or pinch on a trackpad) | Bigger or smaller |
 | Right-click | Menu |
+
+She hides by herself when a full-screen app or video is in front.
 
 ## Pets included
 
@@ -59,4 +64,5 @@ After editing, choose **Reload pet files** in the tray menu.
 - `main.js` - window, tray, shortcut, saved settings
 - `renderer/engine.js` - behaviour: states, physics, mouse
 - `renderer/looks.js` - how the pet is drawn
+- `helper/windows.swift` → `bin/windows-helper` - tells the pet where other windows are (Mac only). It reads only window positions, never titles or content
 - `tools/make-demo-sprites.js` - regenerates the demo art and tray icons

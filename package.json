@@ -6,7 +6,8 @@
   "private": true,
   "scripts": {
     "start": "electron .",
-    "make-demo": "node tools/make-demo-sprites.js"
+    "make-demo": "node tools/make-demo-sprites.js",
+    "build-helper": "mkdir -p bin && swiftc -O helper/windows.swift -o bin/windows-helper"
   },
   "devDependencies": {
     "electron": "^39.0.0"
